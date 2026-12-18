@@ -442,6 +442,34 @@ const setState = async ($: EngineInterface, state: StateName, waitingFor: string
   } catch {}
 }
 
+// A swap of the conversation (/resume, /clear, /branch, a rewind, a plugin's `$.session.load`) replaces
+// what the band was reading: the counters, agents and titles belong to the conversation that left. Drop
+// them and seed from the conversation now bound, as `session.start` does, so no row reads `unavailable`.
+const rebind = async ($: EngineInterface): Promise<void> => {
+  await update($, perf, p => ({ ...p, last: null, recent: [], contextRecent: [] }))
+  await update($, main, () => EMPTY_TOTALS)
+  await update($, agents, () => EMPTY_TOTALS)
+  await update($, calls, () => [])
+  await update($, counts, () => ({}))
+  await update($, files, () => [])
+  await update($, gate, () => EMPTY_GATE)
+  await update($, todos, () => [])
+  await update($, track, () => ({}))
+  await update($, receipt, () => null)
+  await update($, lines, () => ({ added: 0, removed: 0 }))
+  await update($, measure, () => null)
+  await update($, lastResponse, () => 0)
+  await update($, identity, i => ({ ...i, customTitle: '', aiTitle: '', recap: '', thinking: false, cacheTtl: '', effort: null }))
+  await update($, status, () => ({ state: 'idle', waitingFor: null, since: 0 } as SessionStatus))
+  transcriptStamp = undefined
+
+  await seed($)
+  void refreshFromTranscript($)
+  void seedFromTranscript($)
+  await refreshGit($)
+  void refreshAgents($)
+}
+
 // ---- hooks -----------------------------------------------------------------------------------
 
 export const register: Register = on => {
@@ -464,6 +492,18 @@ export const register: Register = on => {
     $.clock.every(1_000, () => void tick($))
 
     return started
+  })
+
+  // A swap leaves the band holding the conversation that just left. After the engine has bound the new
+  // one, seed from it again; a refused swap changed nothing and is left alone.
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+
+    // Off the dispatch: a gating hook that holds the swap open for git and transcript reads makes the
+    // switch itself slow, and a hook that overruns its budget is skipped. Return at once, rebuild after.
+    if (loaded.skip === undefined) $.clock.after(0, () => void rebind($).catch(() => {}))
+
+    return loaded
   })
 
   // Times every model request. The hook only watches: it forwards each chunk and returns the result as
