@@ -1,4 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { EngineInterface, Hook, On } from 'claude-code'
+import { register } from '../hooks/register'
 
 const BAND = {
   plugin: 'status-band',
@@ -715,6 +717,87 @@ test('restoring a compacted transcript preserves totals but not old context read
   expect(await has(ui, /compacted · awaiting usage/)).toBe(true)
   expect(await has(ui, /684k\/1M/)).toBe(false)
   expect(await has(ui, /2 req/)).toBe(true)
+  await ui.unmount()
+})
+
+// 测试引擎只允许核心返回成功的 id。直接驱动实际注册的钩子，模拟切换后的空状态。
+const loadFixture = (readTranscript: () => string | Promise<string>) => {
+  let load: Hook<'session.load'> | undefined
+  register(((event: string, hook: Hook<'session.load'>) => {
+    if (event === 'session.load') load = hook
+    return { catch() {} }
+  }) as On, {})
+  if (!load) throw new Error('session.load was not registered')
+
+  const state = new Map<string, unknown>()
+  const engine = {
+    state: {
+      get: ({ key }: { key: string }) => ({ value: state.get(key), version: 0 }),
+      set: ({ key }: { key: string }, value: unknown) => { state.set(key, value); return { isSet: true, version: 1 } },
+    },
+    clock: { now: () => 1000, after: (_ms: number, run: () => void) => run() },
+    store: { get: () => ({ hiddenRows: ['git'] }) },
+    session: {
+      usage: () => USAGE, model: () => STEP.model, version: () => ({ version: '2.1.352' }),
+      cwd: () => START.cwd, root: () => START.cwd, info: () => ({ transcriptPath: '/new.jsonl' }),
+    },
+    fs: { stat: () => ({ size: 512 }), read: readTranscript },
+    agent: { list: () => [] }, process: { run: () => ran('').value },
+  } as unknown as EngineInterface
+  const hook = load
+  const resume = async () => {
+    const result = { id: 'new' }
+    const next = async () => { state.clear(); return result }
+    expect(await hook(engine, result, next as unknown as Parameters<typeof hook>[2])).toEqual(result)
+    await settle()
+  }
+  return { state, resume }
+}
+
+const savedSession = (customTitle: string) => [
+  { type: 'custom-title', customTitle },
+  { type: 'system', subtype: 'compact_boundary' },
+  { type: 'assistant', message: { id: 'sample', usage: { input_tokens: 1234, output_tokens: 42 }, content: [] } },
+].map(row => JSON.stringify(row)).join('\n') + '\n'
+
+test('a successful load restores preferences, measurements and transcript before the first turn', async () => {
+  const { state, resume } = loadFixture(() => savedSession('Restored'))
+  await resume()
+  expect(state.get('main')).toMatchObject({ reqs: 1 })
+  expect(state.get('perf')).toMatchObject({ contextEpoch: 1 })
+  expect(state.get('identity')).toMatchObject({ customTitle: 'Restored', version: '2.1.352' })
+  expect(state.get('measure')).toMatchObject({ tokens: 122_000, startedAt: 1 })
+  expect(state.get('prefs')).toMatchObject({ hiddenRows: ['git'] })
+})
+
+test('a slow read cannot overwrite a newer load of the same transcript', async () => {
+  let finish!: (text: string) => void
+  const pending = new Promise<string>(resolve => { finish = resolve })
+  let slow = true
+  const { state, resume } = loadFixture(() => slow ? pending : savedSession('Latest'))
+  await resume()
+  slow = false
+  await resume()
+  finish(savedSession('Stale'))
+  await settle()
+  expect(state.get('identity')).toMatchObject({ customTitle: 'Latest' })
+})
+
+test('a refused load keeps the current title and usage', async ($, on) => {
+  const fixture = { ctx: 122_000, transcript: JSON.stringify({ type: 'custom-title', customTitle: 'Previous session' }) + '\n' }
+  const clock = world(on, fixture)
+  on('session.load', () => ({ skip: 'blocked' }))
+  await $.session.start(START)
+  await settle()
+  const ui = await mount($)
+  expect(await has(ui, /Previous session/)).toBe(true)
+  fixture.ctx = 344_000
+  fixture.transcript = ''
+  expect(await $.session.load({ id: 'blocked' })).toEqual({ skip: 'blocked' })
+  await clock.advance(1)
+  await settle()
+  expect(await has(ui, /Previous session/)).toBe(true)
+  expect(await has(ui, /122k\/1M/)).toBe(true)
   await ui.unmount()
 })
 
