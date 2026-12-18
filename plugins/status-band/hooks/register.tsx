@@ -99,6 +99,8 @@ let callSeq = 0
 let turnTools = 0
 let turnErrors = 0
 let ticks = 0
+// 回退和连续恢复可能使用同一路径；旧的异步结果不能写入新会话。
+let generation = 0
 
 // ---- refreshers: each takes `$`, none throws -------------------------------------------------
 
@@ -224,6 +226,7 @@ const refreshGit = async ($: EngineInterface): Promise<void> => {
 }
 
 const refreshAgents = async ($: EngineInterface): Promise<void> => {
+  const current = generation
   try {
     const list = (await $.agent.list()).slice(-12).map(a => ({
       id: a.id,
@@ -234,7 +237,9 @@ const refreshAgents = async ($: EngineInterface): Promise<void> => {
       startTime: a.startTime,
     }))
 
-    if (JSON.stringify(list) !== JSON.stringify(await read($, agentList))) await update($, agentList, () => list)
+    if (JSON.stringify(list) !== JSON.stringify(await read($, agentList)) && current === generation) {
+      await update($, agentList, () => list)
+    }
   } catch {}
 }
 
@@ -262,9 +267,10 @@ const attempt = async <T,>(ask: () => Promise<T>): Promise<T | undefined> => {
 }
 
 const seed = async ($: EngineInterface): Promise<void> => {
+  const current = generation
   try {
     const usage = await $.session.usage()
-
+    if (current !== generation) return
     await update($, measure, () => toMeasure(usage, usage.startedAt))
   } catch {}
 
@@ -273,6 +279,7 @@ const seed = async ($: EngineInterface): Promise<void> => {
   const root = await attempt(() => $.session.root())
   const version = (await attempt(() => $.session.version()))?.version
   const t = await attempt(() => $.clock.now())
+  if (current !== generation) return
 
   try {
     await update($, identity, i => ({
@@ -291,6 +298,7 @@ const seed = async ($: EngineInterface): Promise<void> => {
 // response time (for the cache countdown) and the session's name from it. Skipped when the band has already
 // counted a request itself, so nothing is counted twice.
 const seedFromTranscript = async ($: EngineInterface): Promise<void> => {
+  const current = generation
   try {
     if ((await read($, main)).reqs > 0) return
 
@@ -305,14 +313,16 @@ const seedFromTranscript = async ($: EngineInterface): Promise<void> => {
     for (let offset = 0; offset < size; offset += READ_CHUNK_BYTES) {
       const length = Math.min(READ_CHUNK_BYTES, size - offset)
 
-      scanChunk(acc, await $.fs.read(path, { offset, length }), offset + length >= size)
+      const text = await $.fs.read(path, { offset, length })
+      if (current !== generation) return
+      scanChunk(acc, text, offset + length >= size)
     }
-    if ((await $.session.info()).transcriptPath !== path) return
+    if ((await $.session.info()).transcriptPath !== path || current !== generation) return
     await update($, calls, live => {
       const ids = new Set(live.map(c => c.toolUseId))
       return [...acc.calls.filter(c => !ids.has(c.toolUseId)), ...live].slice(-CALL_LIMIT)
     })
-    if ((await read($, main)).reqs > 0) return
+    if ((await read($, main)).reqs > 0 || current !== generation) return
 
     const { stats, contextRecent, apiMs } = requestStats(acc)
 
@@ -338,10 +348,11 @@ const seedFromTranscript = async ($: EngineInterface): Promise<void> => {
 // Recaps and titles can be written while idle, with no turn event. Check for a changed transcript
 // on the existing clock; never read an unchanged tail or overlap two tail refreshes.
 let transcriptStamp: { path: string; size: number; mtimeMs: number } | undefined
-let refreshingTranscript = false
+let refreshingTranscript: number | undefined
 const refreshFromTranscript = async ($: EngineInterface): Promise<void> => {
-  if (refreshingTranscript) return
-  refreshingTranscript = true
+  const current = generation
+  if (refreshingTranscript === current) return
+  refreshingTranscript = current
   try {
     const path = (await $.session.info()).transcriptPath
     const { size, mtimeMs } = path === '' ? { size: 0, mtimeMs: 0 } : await $.fs.stat(path)
@@ -357,6 +368,7 @@ const refreshFromTranscript = async ($: EngineInterface): Promise<void> => {
     for (let end = size; end > floor;) {
       const offset = Math.max(floor, end - TAIL_BYTES)
       const text = await $.fs.read(path, { offset, length: end - offset })
+      if (current !== generation) return
       const split = offset > 0 ? text.indexOf('\n') : -1
       if (offset > 0 && split < 0) {
         boundary = (text + boundary).slice(0, TAIL_BYTES)
@@ -372,7 +384,7 @@ const refreshFromTranscript = async ($: EngineInterface): Promise<void> => {
       if (acc.customTitle && acc.aiTitle && acc.recap) break
       end = offset
     }
-    if ((await $.session.info()).transcriptPath !== path) return
+    if ((await $.session.info()).transcriptPath !== path || current !== generation) return
     await update($, identity, i => {
       const customTitle = acc.customTitle || (replaced ? '' : i.customTitle)
       const aiTitle = acc.aiTitle || (replaced ? '' : i.aiTitle)
@@ -383,9 +395,9 @@ const refreshFromTranscript = async ($: EngineInterface): Promise<void> => {
         ? i
         : { ...i, customTitle, aiTitle, recap, thinking, cacheTtl }
     })
-    transcriptStamp = { path, size, mtimeMs }
+    if (current === generation) transcriptStamp = { path, size, mtimeMs }
   } catch {} finally {
-    refreshingTranscript = false
+    if (refreshingTranscript === current) refreshingTranscript = undefined
   }
 }
 
@@ -442,6 +454,16 @@ const setState = async ($: EngineInterface, state: StateName, waitingFor: string
   } catch {}
 }
 
+// 启动和切换共用同一份初始化。会话内的 atom 由宿主切换，不能延迟清零，
+// 否则会抹去新会话已经收到的测量和首轮请求。只有模块内的读取进度需要重置。
+const seedBand = async ($: EngineInterface): Promise<void> => {
+  generation += 1
+  transcriptStamp = undefined
+  void refreshFromTranscript($)
+  void seedFromTranscript($)
+  await Promise.all([loadPrefs($), seed($), refreshGit($), refreshAgents($)])
+}
+
 // ---- hooks -----------------------------------------------------------------------------------
 
 export const register: Register = on => {
@@ -454,16 +476,18 @@ export const register: Register = on => {
       argumentHint: '[hide|show [row]|order [rows]|expand|collapse|notify on|off|reset|debug|git]',
       immediate: true,
     })
-    await loadPrefs($)
-    await seed($)
-    void refreshFromTranscript($)
-    void seedFromTranscript($)
-    await refreshGit($)
-    await refreshAgents($)
+    await seedBand($)
     $.clock.every(60_000, () => void refreshGit($))
     $.clock.every(1_000, () => void tick($))
 
     return started
+  })
+
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    // 切换成功后才刷新，不让 Git 和转写读取阻塞切换。
+    if (loaded.skip === undefined) void seedBand($)
+    return loaded
   })
 
   // Times every model request. The hook only watches: it forwards each chunk and returns the result as
