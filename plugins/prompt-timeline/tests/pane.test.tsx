@@ -10,6 +10,24 @@ const pane = {
 const row = (uuid: string, parentUuid: string | null, type: string) =>
   `${JSON.stringify({ uuid, parentUuid, type, message: { content: '重复提问' } })}\n`
 
+test('requests a transparent dock at startup and on manual open after a narrow start', async ($, on) => {
+  mock.clock(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.info', () => ({ value: { transcriptPath: '/empty.jsonl' } as never }))
+  on('fs.exists', () => ({ value: false }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  const opens: unknown[] = []
+  on('ui.open', (_, e) => {
+    opens.push({ id: e.id, columns: e.columns, backgroundColor: e.backgroundColor })
+    return opens.length === 1 ? { value: { isPlaced: false, reason: 'narrow' } } : { value: { isPlaced: true } }
+  })
+  const dock = { id, columns: 24, backgroundColor: 'transparent' }
+  await $.session.start({ cwd: '/fixture', surface: 'terminal', isInteractive: true })
+  expect(opens).toEqual([dock])
+  await $.command.run({ command: id, args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  expect(opens).toEqual([dock, dock])
+})
+
 test('restores distinct prompts, updates on scroll, and clears state when the session changes', async ($, on) => {
   const clock = mock.clock(on)
   let path = '/synthetic.jsonl'
@@ -34,12 +52,7 @@ test('restores distinct prompts, updates on scroll, and clears state when the se
     return { value: { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64() } }
   })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('ui.open', (_, e) => {
-    expect(e.columns).toBe(24)
-    // The dock shows the terminal's own background, as the transcript beside it does.
-    expect(e.backgroundColor).toBe('transparent')
-    return { value: { isPlaced: true } }
-  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
 
   const pass = ($: any, e: any) => { const { Text } = $.ui.resolve(e); return <Text>fixture</Text> }
   on('ui.render', { component: 'AssistantMessage' }, pass)
