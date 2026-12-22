@@ -144,7 +144,7 @@ const refresh = async ($: EngineInterface) => {
   }
 }
 
-const open = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'Prompt timeline', columns: 24 })
+const open = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'Prompt timeline', columns: 24, backgroundColor: 'transparent' })
 
 export const register: Register = (on, options) => {
   const showTools = options.showTools !== false

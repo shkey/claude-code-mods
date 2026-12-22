@@ -34,7 +34,12 @@ test('restores distinct prompts, updates on scroll, and clears state when the se
     return { value: { base64: (bytes as Uint8Array & { toBase64(): string }).toBase64() } }
   })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('ui.open', (_, e) => { expect(e.columns).toBe(24); return { value: { isPlaced: true } } })
+  on('ui.open', (_, e) => {
+    expect(e.columns).toBe(24)
+    // The dock shows the terminal's own background, as the transcript beside it does.
+    expect(e.backgroundColor).toBe('transparent')
+    return { value: { isPlaced: true } }
+  })
 
   const pass = ($: any, e: any) => { const { Text } = $.ui.resolve(e); return <Text>fixture</Text> }
   on('ui.render', { component: 'AssistantMessage' }, pass)
