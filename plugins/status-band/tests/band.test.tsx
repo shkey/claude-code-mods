@@ -869,6 +869,35 @@ test('a resumed transcript restores an older title even after live accounting st
   await ui.unmount()
 })
 
+test('an idle model switch refreshes the model in the band before the next request', async ($, on) => {
+  world(on)
+  model(on)
+  on('classic.PostModelSwitch', () => ({}))
+  await $.session.start(START)
+  await drain($.turn.step(STEP))
+  const ui = await mount($)
+
+  expect(await has(ui, /Sonnet 5\.5/)).toBe(true)
+  expect(await has(ui, /◑ high/)).toBe(true)
+
+  await $.classic.PostModelSwitch({
+    from_model: 'example-provider/claude-sonnet-5-5',
+    to_model: 'llm-api/deepseek-v4.1-flash[1m]',
+    requested_model: 'haiku',
+    source: 'command',
+    context_tokens: 0,
+    prompt_cache_warm: false,
+    cache_ttl: '5m',
+    estimated_cache_write_usd: 0,
+    pricing: 'default',
+  })
+
+  expect(await has(ui, /DeepSeek V4\.1 Flash/)).toBe(true)
+  expect(await has(ui, /Sonnet 5\.5/)).toBe(false)
+  expect(await has(ui, /◑ high/)).toBe(false)
+  await ui.unmount()
+})
+
 test('the state row has the project and directory, effort, the thinking bubble and the version', async ($, on) => {
   const line = (o: object) => JSON.stringify(o)
   const transcript = [

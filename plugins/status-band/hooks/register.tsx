@@ -490,6 +490,22 @@ export const register: Register = on => {
     return loaded
   })
 
+  // /model and the other switches emit no turn, so nothing else refreshes the model while idle.
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    const result = await next(e)
+
+    try {
+      const model = e.to_model
+      if (model !== '') {
+        const cur = await read($, identity)
+        // The previous model's effort is not necessarily the new model's; wait for the next request.
+        if (cur.model !== model) await update($, identity, i => ({ ...i, model, effort: null }))
+      }
+    } catch {}
+
+    return result
+  })
+
   // Times every model request. The hook only watches: it forwards each chunk and returns the result as
   // it came, and a failure in the bookkeeping is swallowed so it can never hold a request back.
   on('turn.step', async function* ($, e, next) {

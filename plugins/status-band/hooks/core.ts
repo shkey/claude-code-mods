@@ -127,14 +127,19 @@ const ACRONYMS = new Set(['gpt', 'glm', 'llm', 'api'])
 const capital = (w: string): string => (ACRONYMS.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))
 
 /**
- * `example-provider/claude-sonnet-5-5` becomes `Sonnet 5.5`, `gpt-6.2-sol[1m]` becomes `GPT-6.2 Sol`; the provider
- * and a `[1m]` window suffix are dropped, and a name of another shape is shown as it came.
+ * `example-provider/claude-sonnet-5-5` becomes `Sonnet 5.5`, `gpt-6.2-sol[1m]` becomes `GPT-6.2 Sol`,
+ * `deepseek-v4.1-flash[1m]` becomes `DeepSeek V4.1 Flash`; the provider and a `[1m]` window suffix are dropped,
+ * and a name of another shape is shown as it came.
  */
 export const modelLabel = (model: string): string => {
   const bare = (model.includes('/') ? (model.split('/').pop() as string) : model).replace(/\[[^\]]*\]$/, '')
   const c = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?$/.exec(bare)
 
   if (c) return capital(c[1] as string) + ' ' + c[2] + '.' + c[3]
+
+  const d = /^deepseek-v(\d+(?:\.\d+)*)(?:-(.+))?$/.exec(bare)
+
+  if (d) return 'DeepSeek V' + d[1] + (d[2] ? ' ' + d[2].split('-').map(capital).join(' ') : '')
 
   const g = /^([a-z]+)-(\d+(?:\.\d+)*)(?:-(.+))?$/.exec(bare)
 

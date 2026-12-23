@@ -409,6 +409,7 @@ test('the request scan finds each request, its first block, its time and the set
 
 test('model names of other makers read well too', () => {
   expect(modelLabel('gpt-6.2-sol[1m]')).toBe('GPT-6.2 Sol')
+  expect(modelLabel('llm-api/deepseek-v4.1-flash[1m]')).toBe('DeepSeek V4.1 Flash')
   expect(modelLabel('example-provider/gpt-6.2-sol')).toBe('GPT-6.2 Sol')
   expect(modelLabel('claude-sonnet-5-5[1m]')).toBe('Sonnet 5.5')
   expect(modelLabel('mystery')).toBe('mystery')
