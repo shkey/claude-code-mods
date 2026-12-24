@@ -1,0 +1,6 @@
+{
+  "name": "resume-lens",
+  "version": "0.1.2",
+  "author": { "name": "shkey" },
+  "description": "Use /resume-lens to search local project sessions, preview recent prompts, replies and tool activity, then resume by ID."
+}

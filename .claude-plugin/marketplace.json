@@ -15,6 +15,11 @@
       "description": "Clickable prompt markers beside the fullscreen transcript."
     },
     {
+      "name": "resume-lens",
+      "source": "./plugins/resume-lens",
+      "description": "Use /resume-lens to search local project sessions, preview recent prompts, replies and tool activity, then resume by ID."
+    },
+    {
       "name": "image-preview",
       "source": "./plugins/image-preview",
       "description": "Upstream Better Claude image preview: hover to preview, click to open."

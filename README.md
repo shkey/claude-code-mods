@@ -1,14 +1,15 @@
-# Claude Code mods: statusline, prompt timeline, and image preview
+# Claude Code mods: statusline, prompt timeline, session browser and image preview
 
-An independent plugin marketplace for the Claude Code terminal. See context and token usage at a glance, jump back to earlier prompts and replies, or preview pasted images before sending. Install only the plugins you want.
+An independent plugin marketplace for the Claude Code terminal. Check token usage, jump to earlier messages, find a past session before resuming it, or preview pasted images. Install only the plugins you want.
 
 | Plugin | What it does |
 | --- | --- |
 | [status-band](plugins/status-band/README.md) | A statusline above the prompt with context usage, token counts, request timing, tool activity, subagents, and Git status. |
 | [prompt-timeline](plugins/prompt-timeline/README.md) | A sidebar for conversation navigation. Click a prompt or reply to jump to its message in the current view. |
+| [resume-lens](plugins/resume-lens/README.md) | Search past sessions in the current project. Preview the last exchange, model, context estimate and tool activity before resuming. |
 | [image-preview](plugins/image-preview/README.md) | Hover a pasted image label to preview it. Click to open the original in your system viewer. |
 
-Tested with Claude Code 2.1.332. Prompt navigation and image hover use the fullscreen terminal renderer.
+Resume Lens was tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
 
 ## Install
 
@@ -18,6 +19,7 @@ Add the marketplace once, then run the install commands for the mods you want:
 claude plugin marketplace add shkey/claude-code-mods --scope user
 claude plugin install status-band@claude-code-mods --scope user
 claude plugin install prompt-timeline@claude-code-mods --scope user
+claude plugin install resume-lens@claude-code-mods --scope user
 claude plugin install image-preview@claude-code-mods --scope user --config window=true
 ```
 
@@ -57,6 +59,18 @@ Click a prompt in the fullscreen terminal's right-hand pane to jump to it. Click
 
 On Claude Code 2.1.332, the pane opens automatically at 144 columns or more. At 110–143 columns, open it with the command. Below 110 columns or in classic mode, it does not render. Tool buttons are on by default. See [configuration](plugins/prompt-timeline/README.md#configuration) to hide them. If Claude Code remembers a wider dock, drag the divider to resize it. See the [prompt-timeline guide](plugins/prompt-timeline/README.md) for details.
 
+### resume-lens
+
+Restart Claude Code in a project with saved sessions. Run this in the Claude Code prompt:
+
+```text
+/resume-lens
+```
+
+Click a session or use **j / k** to preview it without switching. Press **1** for the overview, **2** for recent exchanges, or **3** for tools and files. Use **/** to search loaded previews, **?** for help, **r** to resume, and **q** to close. On narrow screens, press **v** to switch between the list and preview.
+
+The interface is in Chinese. See the [安装与使用指南](plugins/resume-lens/README.md) for search examples, privacy notes and troubleshooting. The built-in `/resume` remains available.
+
 ### image-preview
 
 Paste an image in fullscreen mode. Hover its `[Image #N]` label above the input to preview it. Move away to dismiss the preview, or click the label to open the original. Hover is also available on supported image labels in sent messages. Mouse and image rendering support depend on the terminal.
@@ -77,6 +91,7 @@ Refresh the marketplace and update each mod you installed. Restart Claude Code a
 claude plugin marketplace update claude-code-mods
 claude plugin update status-band@claude-code-mods --scope user
 claude plugin update prompt-timeline@claude-code-mods --scope user
+claude plugin update resume-lens@claude-code-mods --scope user
 claude plugin update image-preview@claude-code-mods --scope user
 ```
 
@@ -93,6 +108,7 @@ Run the commands for the mods you want to remove:
 ```sh
 claude plugin uninstall status-band@claude-code-mods --scope user
 claude plugin uninstall prompt-timeline@claude-code-mods --scope user
+claude plugin uninstall resume-lens@claude-code-mods --scope user
 claude plugin uninstall image-preview@claude-code-mods --scope user
 ```
 
