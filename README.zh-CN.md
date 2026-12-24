@@ -4,16 +4,17 @@
 
 [快速安装](#快速安装) · [更新与卸载](#更新与卸载) · [常见问题](#常见问题) · [参考资料](#参考资料)
 
-四个插件可以独立安装。**想找回上次的工作，选 Resume Lens；想在当前长对话里跳转，选 Prompt Timeline。**
+五个插件可以独立安装。想找回上次的工作，选 Resume Lens；想在长对话里跳转，选 Prompt Timeline；想在回复后回顾进展、选择下一步，选 Turn Compass。
 
 | 我想做什么 | 插件与用法 | 安装后从哪里打开 |
 | --- | --- | --- |
 | 恢复前先看最后一轮问答、模型、上下文和涉及的文件 | [Resume Lens · 会话回览](#会话回览) | 输入 `/resume-lens` |
 | 在当前会话里定位某次提问、回复或工具调用 | [Prompt Timeline · 提问时间线](#提问时间线) | 右侧面板或 `/prompt-timeline` |
 | 查看上下文用量、Token、工具活动和 Git 状态 | [Status Band · 状态栏](#状态栏) | 输入框上方自动显示 |
+| 回顾本轮进展、预览下一步建议并填入草稿 | [Turn Compass · 回顾与下一步](#回顾与下一步) | 输入 `/compass demo` 试用 |
 | 发送前确认粘贴的是哪张图片 | [Image Preview · 图片预览](#图片预览) | 悬停或点击图片标签 |
 
-**适用环境**：支持 mods 的 Claude Code 交互式终端。Resume Lens 在 Claude Code 2.1.358 上验证，其他三个插件在 2.1.332 上验证。这些是测试版本，不是最低版本要求。
+**适用环境**：支持 mods 的 Claude Code 交互式终端。Turn Compass 的终端交互和 Resume Lens 在 Claude Code 2.1.358 上验证，其他三个插件在 2.1.332 上验证。这些是测试版本，不是最低版本要求。
 
 ## 快速安装
 
@@ -51,6 +52,12 @@ claude plugin install prompt-timeline@claude-code-mods --scope user
 
 ```sh
 claude plugin install status-band@claude-code-mods --scope user
+```
+
+**回顾与下一步**
+
+```sh
+claude plugin install turn-compass@claude-code-mods --scope user
 ```
 
 **图片预览**
@@ -137,6 +144,24 @@ claude plugin install image-preview@claude-code-mods --scope user --config windo
 
 没有 Git 时只省略 Git 行。统计项显示 `—` 表示没有可用数据，不代表零。共享屏幕前，注意工具目标和文件路径是否适合展示。详见 [Status Band 指标和配置（英文）](plugins/status-band/README.md)。
 
+## 回顾与下一步
+
+Turn Compass 默认不调用模型。安装后在新会话中先试长文本示例：
+
+```text
+/compass demo long
+```
+
+全屏下悬停候选可预览，点「示例 +」展开全文。点候选只填入草稿，不会发送；已有文字时保留原稿。
+
+需要真实回顾时，建议先用按需模式。正常提问后，点击「生成回顾与下一步」才发起请求：
+
+```text
+/compass manual
+```
+
+自动模式用 `/compass on`，关闭用 `/compass off`。生成会将对话摘录交给独立模型，默认 Haiku 5.5，可能产生费用。默认每次加载最多调用 20 次，可用 `/compass stats` 查看用量。详见 [Turn Compass 安装、语言和模型配置](plugins/turn-compass/README.md)。
+
 ## 图片预览
 
 在全屏终端中粘贴图片，将鼠标移到输入框上方的 `[Image #1]` 标签预览，移开鼠标即可关闭。点击标签可以用系统图片查看器打开原图。
@@ -169,6 +194,7 @@ claude plugin update resume-lens@claude-code-mods --scope user
 ```sh
 claude plugin update prompt-timeline@claude-code-mods --scope user
 claude plugin update status-band@claude-code-mods --scope user
+claude plugin update turn-compass@claude-code-mods --scope user
 claude plugin update image-preview@claude-code-mods --scope user
 ```
 
@@ -178,6 +204,7 @@ claude plugin update image-preview@claude-code-mods --scope user
 claude plugin uninstall resume-lens@claude-code-mods --scope user
 claude plugin uninstall prompt-timeline@claude-code-mods --scope user
 claude plugin uninstall status-band@claude-code-mods --scope user
+claude plugin uninstall turn-compass@claude-code-mods --scope user
 claude plugin uninstall image-preview@claude-code-mods --scope user
 ```
 

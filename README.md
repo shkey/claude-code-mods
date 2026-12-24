@@ -1,17 +1,18 @@
-# Claude Code mods: statusline, prompt timeline, session browser and image preview
+# Claude Code mods: statusline, prompt timeline, session browser, turn recaps and image preview
 
 **English** · [简体中文](README.zh-CN.md)
 
-An independent plugin marketplace for the Claude Code terminal. Check token usage, jump to earlier messages, find a past session before resuming it, or preview pasted images. Install only the plugins you want.
+An independent plugin marketplace for the Claude Code terminal. Check token usage, jump to earlier messages, find a past session, recap a reply and draft your next prompt, or preview pasted images. Install only the plugins you want.
 
 | Plugin | What it does |
 | --- | --- |
 | [status-band](plugins/status-band/README.md) | A statusline above the prompt with context usage, token counts, request timing, tool activity, subagents, and Git status. |
 | [prompt-timeline](plugins/prompt-timeline/README.md) | A sidebar for conversation navigation. Click a prompt or reply to jump to its message in the current view. |
 | [resume-lens](plugins/resume-lens/README.md) | Search past sessions in the current project. Preview the last exchange, model, context estimate and tool activity before resuming. |
+| [turn-compass](#turn-compass) | Recap the latest reply and preview suggested next prompts. Click to fill an editable draft without sending it. |
 | [image-preview](plugins/image-preview/README.md) | Hover a pasted image label to preview it. Click to open the original in your system viewer. |
 
-Resume Lens was tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
+Resume Lens and the Turn Compass terminal UI were tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
 
 ## Install
 
@@ -22,6 +23,7 @@ claude plugin marketplace add shkey/claude-code-mods --scope user
 claude plugin install status-band@claude-code-mods --scope user
 claude plugin install prompt-timeline@claude-code-mods --scope user
 claude plugin install resume-lens@claude-code-mods --scope user
+claude plugin install turn-compass@claude-code-mods --scope user
 claude plugin install image-preview@claude-code-mods --scope user --config window=true
 ```
 
@@ -73,6 +75,24 @@ Click a session or use **j / k** to preview it without switching. Press **1** fo
 
 The interface is in Chinese. See the [安装与使用指南](plugins/resume-lens/README.md) for search examples, privacy notes and troubleshooting. The built-in `/resume` remains available.
 
+### turn-compass
+
+Generation is **off by default**. After installation, start a fresh session and try the built-in examples without calling a model:
+
+```text
+/compass demo long
+```
+
+Hover a suggestion in fullscreen mode for a preview. Click **+** to see the full text or the page number to cycle through long suggestions. Click a suggestion to fill an empty draft, then edit and send it yourself.
+
+For on-demand recaps, run the following command, ask a question, then click the generation button above the prompt:
+
+```text
+/compass manual
+```
+
+Use `/compass on` for automatic generation, `/compass stats` to check usage, and `/compass off` to stop. Generation sends conversation excerpts to a separate model (Haiku 5.5 by default) and may incur charges. The default limit is 20 calls per plugin load, not a spending cap. Recaps and suggestions follow the user's language; the controls are in Chinese. See the [Turn Compass guide](plugins/turn-compass/README.md) for configuration and privacy details.
+
 ### image-preview
 
 Paste an image in fullscreen mode. Hover its `[Image #N]` label above the input to preview it. Move away to dismiss the preview, or click the label to open the original. Hover is also available on supported image labels in sent messages. Mouse and image rendering support depend on the terminal.
@@ -94,6 +114,7 @@ claude plugin marketplace update claude-code-mods
 claude plugin update status-band@claude-code-mods --scope user
 claude plugin update prompt-timeline@claude-code-mods --scope user
 claude plugin update resume-lens@claude-code-mods --scope user
+claude plugin update turn-compass@claude-code-mods --scope user
 claude plugin update image-preview@claude-code-mods --scope user
 ```
 
@@ -111,6 +132,7 @@ Run the commands for the mods you want to remove:
 claude plugin uninstall status-band@claude-code-mods --scope user
 claude plugin uninstall prompt-timeline@claude-code-mods --scope user
 claude plugin uninstall resume-lens@claude-code-mods --scope user
+claude plugin uninstall turn-compass@claude-code-mods --scope user
 claude plugin uninstall image-preview@claude-code-mods --scope user
 ```
 

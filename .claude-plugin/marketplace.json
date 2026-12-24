@@ -20,10 +20,15 @@
       "description": "Use /resume-lens to search local project sessions, preview recent prompts, replies and tool activity, then resume by ID."
     },
     {
+      "name": "turn-compass",
+      "source": "./plugins/turn-compass",
+      "description": "Recap a reply and preview follow-up prompts above the input. Click to draft, never auto-send. Try /compass demo without a model call."
+    },
+    {
       "name": "image-preview",
       "source": "./plugins/image-preview",
       "description": "Upstream Better Claude image preview: hover to preview, click to open."
     }
   ],
-  "description": "Independent Claude Code mods for everyday development."
+  "description": "Claude Code terminal mods for session metrics, navigation, history search, turn recaps, follow-up drafts and image previews."
 }
