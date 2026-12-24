@@ -1,5 +1,7 @@
 # Claude Code mods: statusline, prompt timeline, session browser and image preview
 
+**English** · [简体中文](README.zh-CN.md)
+
 An independent plugin marketplace for the Claude Code terminal. Check token usage, jump to earlier messages, find a past session before resuming it, or preview pasted images. Install only the plugins you want.
 
 | Plugin | What it does |
