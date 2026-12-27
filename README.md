@@ -1,4 +1,4 @@
-# Claude Code mods: statusline, prompt timeline, session browser, turn recaps and image preview
+# Claude Code mods: statusline, prompt timeline, session browser, turn recaps and prompt editing
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -10,9 +10,9 @@ An independent plugin marketplace for the Claude Code terminal. Check token usag
 | [prompt-timeline](plugins/prompt-timeline/README.md) | A sidebar for conversation navigation. Click a prompt or reply to jump to its message in the current view. |
 | [resume-lens](plugins/resume-lens/README.md) | Search past sessions in the current project. Preview the last exchange, model, context estimate and tool activity before resuming. |
 | [turn-compass](#turn-compass) | Recap the latest reply and preview suggested next prompts. Click to fill an editable draft without sending it. |
-| [image-preview](plugins/image-preview/README.md) | Hover a pasted image label to preview it. Click to open the original in your system viewer. |
+| [prompt-studio](plugins/prompt-studio/README.md) | Select drafts, edit multiline text, and browse pasted text and images. |
 
-Resume Lens and the Turn Compass terminal UI were tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
+Prompt Studio, Resume Lens and the Turn Compass terminal UI were tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
 
 ## Install
 
@@ -24,7 +24,7 @@ claude plugin install status-band@claude-code-mods --scope user
 claude plugin install prompt-timeline@claude-code-mods --scope user
 claude plugin install resume-lens@claude-code-mods --scope user
 claude plugin install turn-compass@claude-code-mods --scope user
-claude plugin install image-preview@claude-code-mods --scope user --config window=true
+claude plugin install prompt-studio@claude-code-mods --scope user
 ```
 
 If this marketplace is already installed but a mod is missing, refresh it using the first command under [Update](#update). Restart Claude Code without a development `--plugin-dir` for the same mod. Use Claude Code's fullscreen terminal renderer for the timeline and image hover. Select it in `/config`, or set `"tui": "fullscreen"` in your Claude Code settings.
@@ -93,17 +93,19 @@ For on-demand recaps, run the following command, ask a question, then click the 
 
 Use `/compass on` for automatic generation, `/compass stats` to check usage, and `/compass off` to stop. Generation sends conversation excerpts to a separate model (Haiku 5.5 by default) and may incur charges. The default limit is 20 calls per plugin load, not a spending cap. Recaps and suggestions follow the user's language; the controls are in Chinese. See the [Turn Compass guide](plugins/turn-compass/README.md) for configuration and privacy details.
 
-### image-preview
+### prompt-studio
 
-Paste an image in fullscreen mode. Hover its `[Image #N]` label above the input to preview it. Move away to dismiss the preview, or click the label to open the original. Hover is also available on supported image labels in sent messages. Mouse and image rendering support depend on the terminal.
+Use **F6** or **Ctrl+X then S** to select the draft. **Ctrl+X then E** opens a multiline editing buffer (copy edits, no automatic draft replacement) or attachment browser. In fullscreen, hover a text or image chip for a quick preview, or click a chip in a mixed draft for the full view. **‹ / ›** cycles through text and images in draft order. In image-only drafts, clicking a chip opens the system viewer.
 
-The `window` setting defaults to `true`: where supported, the mod can fall back to a floating desktop window. Set it to `false` to keep hover previews in the terminal when there is room. If there is no room, you can still click the label to open the image. For an existing installation, open the configuration dialog:
+Install and start Claude Code normally. If a text chip has no original available, close the pane and press **Ctrl+G** to view or edit the full draft in your configured editor. Hovering or clicking a preview never exports the draft or calls a model.
+
+The `window` setting enables image popups where supported; it does not control text hover. For an existing installation, open the configuration dialog:
 
 ```text
-/plugin configure image-preview@claude-code-mods
+/plugin configure prompt-studio@claude-code-mods
 ```
 
-The upstream guide documents [platform requirements and rendering fallbacks](plugins/image-preview/README.md). Its installation examples point to the Better Claude marketplace; use the commands above to install this repository's copy.
+Upgrading from Image Preview? [Check migration](plugins/prompt-studio/README.md#upgrading-from-image-preview). A marketplace refresh alone may not install the new ID. Contributors: see the [development and verification guide](plugins/prompt-studio/DEVELOPMENT.md).
 
 ## Update
 
@@ -115,7 +117,7 @@ claude plugin update status-band@claude-code-mods --scope user
 claude plugin update prompt-timeline@claude-code-mods --scope user
 claude plugin update resume-lens@claude-code-mods --scope user
 claude plugin update turn-compass@claude-code-mods --scope user
-claude plugin update image-preview@claude-code-mods --scope user
+claude plugin update prompt-studio@claude-code-mods --scope user
 ```
 
 To check the installed source, version, scope, and enabled state:
@@ -133,7 +135,7 @@ claude plugin uninstall status-band@claude-code-mods --scope user
 claude plugin uninstall prompt-timeline@claude-code-mods --scope user
 claude plugin uninstall resume-lens@claude-code-mods --scope user
 claude plugin uninstall turn-compass@claude-code-mods --scope user
-claude plugin uninstall image-preview@claude-code-mods --scope user
+claude plugin uninstall prompt-studio@claude-code-mods --scope user
 ```
 
 If you no longer want any mods from this marketplace, remove the marketplace too:
@@ -148,7 +150,7 @@ Thanks to the maintainers of these projects. The source import is listed separat
 
 | Project | Relationship |
 | --- | --- |
-| [Better Claude / Image Preview](https://github.com/midudev/better-claude/tree/79282ad5c55313a65ab5e0de103d5eda99292e4c/plugins/image-preview) by midudev | **Source import.** This repository ships the upstream plugin pinned at `79282ad5c55313a65ab5e0de103d5eda99292e4c`. The [MIT license and copyright notice](plugins/image-preview/LICENSE) are preserved. Local differences: Windows/WSL viewer launch and no in-band hover fallback when the transcript is short. |
+| [Better Claude / Image Preview](https://github.com/midudev/better-claude/tree/79282ad5c55313a65ab5e0de103d5eda99292e4c/plugins/image-preview) by midudev | **Source import.** This repository integrates image code from `79282ad5c55313a65ab5e0de103d5eda99292e4c`. The [MIT license and copyright notice](plugins/prompt-studio/LICENSE) are preserved. See [upstream baseline and local differences](plugins/prompt-studio/THIRD_PARTY_NOTICES.md). |
 | [prompt-rail](https://github.com/oikon48/prompt-rail) by oikon48 | **Design reference.** Inspired `prompt-timeline`'s docked prompt markers and click-to-jump interaction. |
 | [Cockpit](https://github.com/MatheusChiodi/cockpit) by MatheusChiodi | **Design reference.** Inspired `status-band`'s theme-based colors, thin gauges, and Git summary. |
 | [Claude Flightdeck](https://github.com/scasella/claude-flightdeck) by scasella | **Design reference.** Inspired `status-band`'s subagent controls and permission summaries. |

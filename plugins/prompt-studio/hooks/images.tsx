@@ -15,10 +15,10 @@ type Ui = Elements['terminal']
 type Row = RenderOf<'UserMessage' | 'AssistantMessage' | 'ToolUse' | 'ToolResult' | 'ToolGroup' | 'CommandOutput' | 'TurnDuration' | 'InfoNotice'>
 type OnScreen = NonNullable<Row['props']['onScreen']>
 
-const draft = atom({ plugin: 'image-preview', key: 'draft' } as const, [] as number[])
-const pictures = atom({ plugin: 'image-preview', key: 'pictures' } as const, {} as Record<string, Picture>)
-const shown = atom({ plugin: 'image-preview', key: 'shown' } as const, null as Shown | null)
-const hosting = atom({ plugin: 'image-preview', key: 'hosting' } as const, false)
+const draft = atom({ plugin: 'prompt-studio', key: 'draft' } as const, [] as number[])
+const pictures = atom({ plugin: 'prompt-studio', key: 'pictures' } as const, {} as Record<string, Picture>)
+const shown = atom({ plugin: 'prompt-studio', key: 'shown' } as const, null as Shown | null)
+const hosting = atom({ plugin: 'prompt-studio', key: 'hosting' } as const, false)
 
 const TOKEN = /\[Image #(\d+)\]/g
 const NOT_STORED = 'not stored in this session'
@@ -41,8 +41,6 @@ const CARD_ROWS = 3
 const LISTED_AT = 5
 const PROMPT_AT = 2
 const WAIT_MS = 200
-// Pasting an image puts its placeholder in the box with no edit event: the box is looked at this often.
-const POLL_MS = 500
 const WAIT_TRIES = 15
 // The longest side of the picture a terminal is sent to draw itself, and the most bytes it may take.
 const VIEW_PIXELS = 1024
@@ -72,6 +70,7 @@ let isChecking = false
 // Whether a card may open in a window of its own here: the option on, a person at the terminal,
 // not over SSH.
 let canWindow = false
+let remote = false
 let sessionId: string | undefined
 let folder: string | undefined
 let madeFolder: string | undefined
@@ -115,7 +114,6 @@ let movesShown = 0
 let screenRows = 40
 let draftIds: number[] = []
 let hasShown = false
-let poll: { cancel: () => void } | undefined
 
 /** The system the session runs on, asked once. */
 function platformOf ($: Engine) {
@@ -286,7 +284,7 @@ async function load ($: Engine, id: number) {
     }
     if (!file) throw new Error(NOT_STORED)
 
-    const cache = `${await sessionFolder($)}/image-preview`
+    const cache = `${await sessionFolder($)}/prompt-studio`
     await makeFolder($, cache)
     const pixels = await decode($, file, `${cache}/${id}.bmp`)
     let png: string | undefined
@@ -319,20 +317,23 @@ async function fileFor ($: Engine, id: number) {
 }
 
 /** Opens image `id` in the system's viewer: Preview on macOS, the desktop's own elsewhere. */
-async function openImage ($: Engine, id: number) {
+export async function openImage ($: Engine, id: number) {
   const file = await fileFor($, id)
-  if (!file) return
+  if (!file) { $.ui.toast('Image unavailable in this session'); return }
+  if (remote) { $.ui.toast('Cannot open a desktop viewer over SSH'); return }
   const system = await platformOf($)
   // On Windows, and under WSL, the file is handed to its app by the shell: `explorer <file>` would
   // leave a new Explorer process behind (`/factory,…`, ~170 MB) on every click. Under WSL the path
   // crosses over in its Windows form.
   if (system === 'windows' || (await wslOf($))) {
     const { argv, env } = await crossing($, { argv: powershell(OPEN_FILE), env: { IMAGE_PREVIEW_FILE: system === 'windows' ? file.replaceAll('/', '\\') : file } })
-    await $.process.run(argv, env && { env }).catch(() => undefined)
+    const result = await $.process.run(argv, env && { env })
+    if (result.exitCode !== 0) $.ui.toast('Could not open the image viewer')
     return
   }
   const argv = system === 'macos' ? ['open', '-a', 'Preview', file] : ['xdg-open', file]
-  await $.process.run(argv).catch(() => undefined)
+  const result = await $.process.run(argv)
+  if (result.exitCode !== 0) $.ui.toast('Could not open the image viewer')
 }
 
 /** The system whose program shows a card in a window of its own here, if any can. */
@@ -354,7 +355,7 @@ async function windowCommand ($: Engine, id: number): Promise<Command | undefine
   if (windowing === 'macos') return { argv: ['osascript', '-l', 'JavaScript', '-e', MACOS], env }
   if (windowing === 'windows') return crossing($, { argv: powershell(WINDOWS), env })
   // Tk reads a PNG: the picture shrunk to one, once.
-  const cache = `${await sessionFolder($)}/image-preview`
+  const cache = `${await sessionFolder($)}/prompt-studio`
   const out = `${cache}/${id}.window.png`
   if (!(await $.fs.exists(out))) {
     await makeFolder($, cache)
@@ -389,7 +390,7 @@ async function openWindow ($: Engine, id: number) {
   }
   if (window === opening) window = undefined
   if (isShown || !opening.isOpen) return
-  $.ui.log(`image-preview: no window (${said.replace(/\.\n/g, '').trim().slice(0, 300) || 'the program could not start'}); the terminal draws the cards`, { to: 'debug' })
+  $.ui.log(`prompt-studio: no window (${said.replace(/\.\n/g, '').trim().slice(0, 300) || 'the program could not start'}); the terminal draws the cards`, { to: 'debug' })
   windowing = undefined
   await change($, now => (now?.edge === 'window' ? placeFor(now.id, now.target) : now))
 }
@@ -412,7 +413,7 @@ function sourceOf (picture: Exclude<Picture, { error: string }>, id: number): Im
  * It floats over the transcript, which shows through any cell it leaves unwritten: every line is
  * written to the card's width, spaces and all.
  */
-function card ({ Box, Image, Raster, Text }: Ui, all: Record<string, Picture>, id: number, bounds: Bounds) {
+function card ({ Box, Image, Raster, Text }: Ui, all: Record<string, Picture>, id: number, bounds: Bounds, rasterOnly = false) {
   const label = `[Image #${id}]`
   const picture = all[id]
   const line = (text: string, width: number) => <Text dimColor wrap="truncate-end">{text.padEnd(width)}</Text>
@@ -420,7 +421,7 @@ function card ({ Box, Image, Raster, Text }: Ui, all: Record<string, Picture>, i
   if ('error' in picture) return line(`${label} no preview: ${picture.error}`, bounds.columns)
 
   const { columns, rows } = fit(picture.width, picture.height, bounds.columns - CARD_COLUMNS, bounds.rows - CARD_ROWS)
-  const source = sourceOf(picture, id)
+  const source = rasterOnly ? undefined : sourceOf(picture, id)
   const key = `${id}:${columns}x${rows}`
   let painted = cells.get(key)
   if (!source && painted === undefined) {
@@ -444,6 +445,12 @@ function card ({ Box, Image, Raster, Text }: Ui, all: Record<string, Picture>, i
       {line(caption, width)}
     </Box>
   )
+}
+
+// 不依赖对话行承载浮窗。附件面板总用像素栅格，不要求终端支持图片协议。
+export async function inspectImage ($: Engine, ui: Ui, id: number, width: number, height: number) {
+  const data = await read($, pictures)
+  return card(ui, data, id, { columns: Math.max(4,Math.min(96,width)), rows: Math.max(4,Math.min(22,height)) }, true)
 }
 
 const sameShown = (a: Shown | null, b: Shown | null) =>
@@ -476,6 +483,33 @@ function change ($: Engine, next: (now: Shown | null) => Shown | null) {
 /** Closes the card a chip of the band opened, if one did. */
 const closeChipCard = (now: Shown | null) => (now && !isFromPrompt(now) ? null : now)
 
+// 共用原来的图片浮窗、对话区卡片及其关闭逻辑。混合标签的点击另由原生按钮处理。
+export async function hoverImage ($: Engine, id?: number) {
+  await change($, id === undefined ? closeChipCard : () => placeFor(id,`gallery/chip:${id}`))
+}
+
+// 空对话且没有桌面浮窗时，BesidePrompt 不接受 Raster，用同一份像素绘制小图。
+export async function smallImage ($: Engine, {Box,Text}: Ui, id:number, width:number, height:number) {
+  if (await read($,shown)) return
+  const picture = (await read($,pictures))[id]
+  const pixels = thumbs.get(id)
+  if (picture && 'error' in picture) return <Text dimColor wrap="truncate-end">{picture.error}</Text>
+  if (!pixels || !picture) return <Text dimColor>Loading image…</Text>
+  const {columns,rows} = fit(pixels.width,pixels.height,Math.min(32,width),Math.min(9,height-1))
+  const bytes = Uint8Array.fromBase64(toCells(pixels,columns,rows))
+  const words = new Uint32Array(bytes.buffer,bytes.byteOffset,columns*rows*3)
+  const color = (v:number) => v > 0xffffff ? undefined : `#${v.toString(16).padStart(6,'0')}`
+  return <Box flexDirection="column">
+    {Array.from({length:rows},(_,y) => <Box key={`r${y}`}>
+      {Array.from({length:columns},(_,x) => {
+        const i = (y*columns+x)*3
+        return <Text color={color(words[i+1]!)} backgroundColor={color(words[i+2]!)}>{String.fromCharCode(words[i]!)}</Text>
+      })}
+    </Box>)}
+    <Text dimColor wrap="truncate-end">{picture.format.toUpperCase()} · {sizeOf(picture.bytes)}</Text>
+  </Box>
+}
+
 const isFromPrompt = (now: Shown) => /\/(sent|token):/.test(now.target)
 
 /** Where the card a target opened goes: a target is `<site>/<chip key>`, the site a sent prompt's for its chips. */
@@ -505,7 +539,7 @@ async function check ($: Engine, requestId: string, id: number) {
       }
       // Not drawn yet, or the terminal not yet asked whether it reads files: asked again.
       if (!/\balt\b/.test(deny)) continue
-      $.ui.log(`image-preview: the terminal does not draw the ${'file' in source ? 'file' : 'bytes'} (${deny.slice(0, 300)})`, { to: 'debug' })
+      $.ui.log(`prompt-studio: the terminal does not draw the ${'file' in source ? 'file' : 'bytes'} (${deny.slice(0, 300)})`, { to: 'debug' })
       await stepDown($)
       tries = 0
     }
@@ -521,7 +555,7 @@ async function check ($: Engine, requestId: string, id: number) {
 async function stepDown ($: Engine) {
   if (graphics === 'file') {
     graphics = 'bytes'
-    const cache = `${await sessionFolder($)}/image-preview`
+    const cache = `${await sessionFolder($)}/prompt-studio`
     const sent: Record<string, Picture> = {}
     for (const [key, picture] of Object.entries(await read($, pictures))) {
       if ('error' in picture) continue
@@ -686,11 +720,12 @@ async function track ($: Engine, text: string) {
   for (const id of ids) void load($, id)
 }
 
-export const register: Register = (on, options) => {
-  on('session.start', async ($, e, next) => {
-    poll?.cancel()
-    poll = undefined
-    const result = await next(e)
+export async function trackEdit ($: Engine, text: string) {
+  if (hasShown) await change($, closeChipCard)
+  await track($, text)
+}
+
+export async function startImages ($: Engine, interactive: boolean, options: Parameters<Register>[1]) {
     const [program, term, kittyWindow, forceImages, sshConnection, sshTty] = await Promise.all([
       $.env.get('TERM_PROGRAM'),
       $.env.get('TERM'),
@@ -705,8 +740,8 @@ export const register: Register = (on, options) => {
     isDrawing = false
     // Where the terminal cannot draw the picture itself, a card opens in a window of its own, by
     // the pointer, on the desktop the session runs on: not over SSH, where that is another machine's.
-    const isRemote = sshConnection !== undefined || sshTty !== undefined
-    canWindow = options.window !== false && e.isInteractive && !isRemote
+    remote = sshConnection !== undefined || sshTty !== undefined
+    canWindow = options.window !== false && interactive && !remote
     windowing = canWindow ? await windowSystem($) : undefined
     // A reload starts with an empty cache: read again what is in the box.
     await follow($)
@@ -714,51 +749,36 @@ export const register: Register = (on, options) => {
     draftIds = initialDraft
     hasShown = initialShown !== null
     await track($, box.text)
-    if (e.isInteractive) {
-      // A look that fails (the module unloading under it) waits for the next.
-      poll = $.clock.every(POLL_MS, () => {
-        void $.prompt.read().then(box => track($, box.text)).then(() => settle($)).catch(() => undefined)
-      })
-    }
-    return result
-  })
-
-  on('session.end', ($, e, next) => {
-    poll?.cancel()
-    poll = undefined
-    closeWindow()
-    return next(e)
-  })
-
-  // Typing closes the card a chip opened: the box may grow and move the chip from under the pointer.
-  on('prompt.edit', async ($, e, next) => {
-    const box = await next(e)
-    if (hasShown) await change($, closeChipCard)
-    await track($, box.text)
     return box
-  })
+}
 
-  on('prompt.submit', async ($, e, next) => {
-    const result = await next(e)
-    if (e.origin.kind !== 'composer') return result
+export function endImages () { closeWindow() }
+export async function sentImages ($: Engine, text: string) {
     draftIds = []
     await update($, draft, () => [])
     await change($, () => null)
-    for (const id of idsIn(e.text)) void load($, id)
-    return result
-  }).catch(($, e, next) => next(e))
-
+    for (const id of idsIn(text)) void load($, id)
+}
+export async function syncImages ($: Engine, text: string) {
+  await track($,text)
+  await settle($)
+}
+export async function sizeImages ($: Engine, rows?: number) {
+  if (rows) screenRows = rows
+  await read($,draft)
+}
+export function imageHooks (on: Parameters<Register>[0]) {
   // A chip says when the pointer comes onto it (or moves on it) and when it leaves: its card opens
   // and closes. Clicked, it opens the image in the system's viewer.
   on('ui.message', async ($, e, next) => {
     const result = await next(e)
-    const chip = /^(chip|sent|token):(\d+)$/.exec(e.element)
+    const chip = /^(chip|sent|token):(\d+)(?::\d+)?$/.exec(e.element)
     if (!chip) return result
     const target = `${e.requestId}/${e.element}`
     const data = e.data as { isOver?: unknown; isClicked?: unknown } | null
     // Clicked, the image opens in its viewer, over which a card left open would stand.
     if (data?.isClicked === true) {
-      void openImage($, Number(chip[2]))
+      void openImage($, Number(chip[2])).catch(() => $.ui.toast('Could not open the image viewer'))
       await change($, () => null)
       return result
     }
@@ -815,38 +835,4 @@ export const register: Register = (on, options) => {
   })
 
   // Marketplace load order is not layout order. Move only our row, leaving other mods in place.
-  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
-    if (e.surface !== 'terminal') return next(e)
-    const rows = [...e.props.rows]
-    const image = rows.findIndex(row => row.plugin === 'image-preview')
-    const status = rows.findIndex(row => row.plugin === 'status-band')
-    if (status < 0 || image <= status) return next(e)
-    rows.splice(status, 0, rows.splice(image, 1)[0]!)
-    return next({ ...e, props: { ...e.props, rows } })
-  })
-
-  // Above the prompt: the draft's images, each a chip that opens its card while the pointer is on
-  // it. The card floats over the transcript when it fits.
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    // Off fullscreen the terminal reports no pointer: nothing could be hovered.
-    if (e.surface !== 'terminal' || e.props.hasSurvey || e.viewport?.isFullscreen === false) return next(e)
-    const ids = await read($, draft)
-    if (ids.length === 0) return next(e)
-    if (e.viewport) screenRows = e.viewport.rows
-
-    const ui = $.ui.resolve(e)
-    const { Box, Client, Text } = ui
-    const below: RenderElement = await next(e)
-    return (
-      <Box flexDirection="column">
-        {below}
-        {ids.length > 0 && (
-          <Box flexDirection="row" columnGap={1}>
-            {ids.map(id => <Client key={`chip:${id}`} module="./chip.tsx" props={{ label: `[Image #${id}]` }} />)}
-            <Text dimColor>hover to preview · click to open</Text>
-          </Box>
-        )}
-      </Box>
-    )
-  })
 }

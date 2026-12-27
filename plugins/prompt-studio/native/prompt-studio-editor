@@ -1,0 +1,4 @@
+#!/bin/sh
+# 旧 VISUAL/EDITOR 配置只能报错，不读取草稿或改动终端。
+printf '%s\n' 'Prompt Studio: bundled editor disabled. Restore VISUAL/EDITOR to your usual editor and restart Claude Code.' >&2
+exit 69

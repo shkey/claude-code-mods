@@ -1,0 +1,5 @@
+# Image Preview
+
+The image preview implementation is derived from [Better Claude / Image Preview](https://github.com/midudev/better-claude/tree/79282ad5c55313a65ab5e0de103d5eda99292e4c/plugins/image-preview), copyright (c) 2026 Miguel Ángel Durán (midudev). The original [MIT license and copyright notice](LICENSE) are distributed with this plugin.
+
+Baseline: `79282ad5c55313a65ab5e0de103d5eda99292e4c`. This repository's `image-preview` 0.2.6 included Windows/WSL viewer handling, Status Band ordering and short-transcript fallback. Prompt Studio retains the image decoder, pointer surface, platform helpers, tests and sent-message previews. The registration logic now lives in `hooks/register.tsx`, image logic in `hooks/images.tsx`; draft labels, settings, cache namespace, SSH viewer handling and tests were adapted for a single plugin. Mixed drafts also offer in-pane navigation and a terminal thumbnail when no original hover window or transcript card is available. See the [image guide](IMAGES.md).

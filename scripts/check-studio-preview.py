@@ -1,0 +1,201 @@
+"""真实终端回归：仅使用合成草稿和回环地址；需已信任的开发工作树及 pexpect。"""
+import base64
+import json
+import os
+import tempfile
+from pathlib import Path
+import re
+import sys
+import time
+
+import pexpect
+
+ROOT = Path(__file__).resolve().parents[1]
+RAW = '\n'.join(f'QA-TEST-LINE-{i}' for i in range(8))
+
+
+A = '\n'.join(f'ALPHA-{i}-中文' for i in range(9))
+B = '\n'.join(f'BETA-{i}-🌱' for i in range(16))
+
+
+def mixed(width, mode):
+    with tempfile.TemporaryDirectory(prefix='studio-mixed-') as folder:
+        image = Path(folder) / 'red.png'
+        image.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'))
+        exercise(width, image=image, mode=mode)
+
+
+def exercise(width, *, image=None, mode='single'):
+    with tempfile.TemporaryDirectory(prefix='studio-repl-') as tmp:
+        run_repl(width, Path(tmp).resolve(), image=image, mode=mode)
+
+
+def run_repl(width, fixture, *, image, mode):
+    project = fixture / 'project'
+    project.mkdir()
+    config = fixture / 'config'
+    config.mkdir()
+    # 只初始化新建的合成工作区，不读取或更改用户的信任记录。
+    profile = json.dumps({'hasCompletedOnboarding': True, 'theme': 'dark',
+                          'projects': {str(project): {'hasTrustDialogAccepted': True}}})
+    (config / '.claude.json').write_text(profile)
+    (fixture / '.claude.json').write_text(profile)
+    settings = {'tui':'fullscreen', 'enabledPlugins':{
+        'image-preview@claude-code-mods':False, 'image-preview@better-claude':False,
+        'prompt-studio@claude-code-mods':False}}
+    editor = f'{sys.executable} -I "{Path(__file__).resolve()}" --check {mode}'
+    # 隔离用户配置和会话，仅保留工具搜索路径与 locale；不继承认证、网关或会话环境。
+    env = {key:os.environ[key] for key in ('PATH','LANG','LC_ALL') if key in os.environ}
+    env.update(HOME=str(fixture), CFFIXED_USER_HOME=str(fixture), CLAUDE_CONFIG_DIR=str(config),
+               TERM='xterm-256color', ANTHROPIC_BASE_URL='http://127.0.0.1:1',
+               CLAUDE_CODE_SKIP_KEYCHAIN='1', TMPDIR=str(fixture),
+               DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', VISUAL=editor, EDITOR=editor)
+    if image:
+        env.update(SSH_TTY='qa')  # 不弹出系统窗口，验收终端实际绘制像素。
+    env.update(PROMPT_STUDIO_PREVIEW='2', PROMPT_STUDIO_EXCERPT='1', PROMPT_STUDIO_EDIT='block')
+    c = pexpect.spawn('claude', [
+        '--strict-mcp-config', '--setting-sources', '', '--plugin-dir', str(ROOT/'plugins/prompt-studio'),
+        '--settings', json.dumps(settings)], cwd=str(project), env=env, dimensions=(32,width),
+        encoding='utf-8',codec_errors='replace',timeout=6)
+
+    arrows = []
+    header_rows = []
+    buffer_columns = []
+    def step(keys='', wait=.6):
+        if keys:
+            c.send(keys)
+        end = time.monotonic()+wait
+        out = ''
+        while time.monotonic() < end:
+            try:
+                out += c.read_nonblocking(65536,timeout=max(.01,end-time.monotonic()))
+            except (pexpect.TIMEOUT,pexpect.EOF):
+                break
+        if mode == 'buffer':
+            matches = re.findall(r'\r\x1b\[(\d+)C(?:\x1b\[[\d;]*m|\x1b\[1B)*STUDIO-ORIGINAL',out)
+            buffer_columns.extend(int(x)+1 for x in matches)
+        # 用户已有停靠宽度优先于插件的列数请求，以实际绘制的第一个箭头为准。
+        arrows.extend(int(x) for x in re.findall(r'\x1b\[(\d+)G(?:\x1b\[[\d;]*m)*‹',out))
+        if '‹' in out:
+            frame = out[:out.rindex('‹')].split('\x1b[H')[-1]
+            header_rows.append(1+sum(map(int,re.findall(r'\x1b\[(\d+)B',frame))))
+        text = re.sub(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\a]*?\a|[()][AB0])','',out)
+        if 'Trust this repository' in text or 'Yes, I trust' in text:
+            raise RuntimeError('需要用户自行确认仓库信任')
+        return re.sub(r'\s+','',text)
+
+    click = '\x1b[<0;4;27M\x1b[<0;4;27m'
+    try:
+        ready = step(wait=2.8)
+        if not c.isalive():
+            raise RuntimeError(f'Claude Code exited during startup: {ready[-350:]}')
+        if mode == 'buffer':
+            assert 'STUDIO-ORIGINAL' in step('STUDIO-ORIGINAL')
+            step('\x18',.1)
+            opened = step('e',1)
+            assert 'Copyedits' in opened and buffer_columns, opened[-200:]
+            # Enter still belongs to the composer before clicking the field.
+            assert 'Clicktheeditor' in step('\r',1), '面板未聚焦时未拦截回车'
+            x = buffer_columns[-1]+2
+            step(f'\x1b[<0;{x};4M\x1b[<0;{x};4m')
+            assert 'QA-BUFFER-' in step('QA-BUFFER-'), '面板未收到输入'
+            step('\x1b')
+            assert 'STUDIO-CHECK-OK' in step('\x07',1.5), '修改了原始草稿'
+            assert 'Selected' in step('\x1b[17~'), 'F6 未选中草稿'
+            replaced = step('替换')
+            assert '替换' in replaced and 'STUDIO-ORIGINAL' not in replaced, '未显示替换后的草稿'
+            assert 'STUDIO-ORIGINAL' in step('\x1f'), '宿主撤销未恢复原稿'
+            assert 'STUDIO-CHECK-OK' in step('\x07',1.5), '全选替换撤销后草稿字节变化'
+            print('PASS: 编辑缓冲不回写、失焦回车不提交、F6 替换与宿主撤销正常')
+            return
+        def tap(x,y,wait=.8):
+            return step(f'\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m',wait)
+
+        def paste(text):
+            return step('\x1b[200~'+text+'\x1b[201~',.8)
+
+        def folded(page, slot):
+            assert 'STUDIO-CHECK' not in page and 'Saveandclose' not in page, page[-260:]
+            assert slot in page, page[-260:]
+
+        if mode == 'hover':
+            for text in (A,str(image),B):
+                paste(text)
+
+            def move(x):
+                shown = step(f'\x1b[<35;{x};27M',.5)
+                assert not any(k in shown for k in ('ALPHA-0','BETA-0','Saveandclose','STUDIO-CHECK')), shown[-150:]
+                return shown
+
+            assert 'FoldedbyClaudeCode' in move(4)
+            picture = move(14)
+            assert 'PNG' in picture and '▀' in picture, picture[-180:]
+            assert 'FoldedbyClaudeCode' in move(25)
+            move(65)
+            assert 'FoldedbyClaudeCode' in move(4)
+            page = tap(4,27,1.8)
+            folded(page,'1/3')
+            move(65)
+            other = move(25)
+            assert 'FoldedbyClaudeCode' in other, f'{width} 列，面板打开时文字提示不可见: {other[-260:]!r}'
+            move(65)
+            step('\x1b')
+            print(f'PASS: {width} 列，图文悬停、像素、移出、重入及与面板共存')
+            return
+        if mode == 'mixed':
+            for text in (A,B,A,str(image)):
+                paste(text)
+            row = 26 if width == 86 else 27
+            picture = tap(34,row)
+            assert '4/4' in picture and 'Open' in picture and '▀' in picture, picture[-180:]
+            text = tap(arrows[-1],header_rows[-1],1.5)
+            folded(text,'Text#3')
+            assert 'Ctrl+G' in text, text[-240:]
+            step('\x1b')
+            assert 'STUDIO-CHECK-OK' in step('\x07',1.5), '原生编辑器未收到不变的整稿'
+            print(f'PASS: {width} 列，图文导航、图片像素、原生 Ctrl+G 逐字读回')
+            return
+        if mode == 'triple':
+            for i, text in enumerate((A,B,A), 1):
+                assert f'Text#{i}' in paste(text), f'未出现第 {i} 块'
+            for i in (2,1,3):
+                folded(tap(10*i-6,27,1.4),f'Text#{i}')
+            step('\x1b')
+            assert 'STUDIO-CHECK-OK' in step('\x07',1.5), '三块原文变化'
+            print(f'PASS: {width} 列，3 块可独立切换、原生编辑器读回原稿')
+            return
+        pasted = paste(RAW)
+        assert '[Text#1]' in pasted and '[Pastedtext#1+7lines]' in pasted, '未出现合成附件'
+        for _ in range(2):
+            page = step(click,1.4)
+            folded(page,'Ctrl+G')
+            assert 'QA-TEST-LINE-0' not in page, '未获原文却显示了正文'
+            step('\x1b')
+        assert 'STUDIO-CHECK-OK' in step('\x07',1.5), '原生编辑器或草稿字节不一致'
+        print(f'PASS: {width} 列，折叠块点击、重开、原生编辑器读回原稿')
+    finally:
+        if c.isalive():
+            step('\x03',.2)
+            if c.isalive():
+                step('\x03',.4)
+        c.close(force=True)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--check']:
+        expected = {'buffer':'STUDIO-ORIGINAL', 'single':RAW, 'triple':A+B+A, 'mixed':A+B+A+'[Image #4]'}[sys.argv[2]]
+        if Path(sys.argv[3]).read_bytes() != expected.encode():
+            sys.exit(1)
+        print('STUDIO-CHECK-OK',flush=True)
+    elif sys.argv[1:] == ['--buffer']:
+        exercise(164,mode='buffer')
+    else:
+        args = sys.argv[1:]
+        if args and args not in (['--mixed'],['--hover'],['--triple']):
+            sys.exit('Usage: check-studio-preview.py [--buffer | --mixed | --hover | --triple]')
+        for cols in (164,86):
+            for mode in (args[0][2:],) if args else ('hover','mixed','single','triple'):
+                if mode in ('hover','mixed'):
+                    mixed(cols,mode)
+                else:
+                    exercise(cols,mode=mode)

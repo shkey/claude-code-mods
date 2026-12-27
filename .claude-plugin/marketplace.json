@@ -25,10 +25,13 @@
       "description": "Recap a reply and preview follow-up prompts above the input. Click to draft, never auto-send. Try /compass demo without a model call."
     },
     {
-      "name": "image-preview",
-      "source": "./plugins/image-preview",
-      "description": "Upstream Better Claude image preview: hover to preview, click to open."
+      "name": "prompt-studio",
+      "source": "./plugins/prompt-studio",
+      "description": "Select drafts, inspect pasted text and preview images in Claude Code."
     }
   ],
-  "description": "Claude Code terminal mods for session metrics, navigation, history search, turn recaps, follow-up drafts and image previews."
+  "description": "Claude Code terminal mods for session metrics, navigation, history search, turn recaps, follow-up drafts and prompt editing with attachment previews.",
+  "renames": {
+    "image-preview": "prompt-studio"
+  }
 }

@@ -13,7 +13,7 @@ export type Shown = { id: number; target: string; host: string | null; rows: num
 
 declare module 'claude-code' {
   interface PluginState {
-    'image-preview': {
+    'prompt-studio': {
       /** The `[Image #N]` ids in the prompt box, in the order typed. */
       draft: number[]
       /** Each image read so far, by id. */

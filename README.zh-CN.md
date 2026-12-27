@@ -12,9 +12,9 @@
 | 在当前会话里定位某次提问、回复或工具调用 | [Prompt Timeline · 提问时间线](#提问时间线) | 右侧面板或 `/prompt-timeline` |
 | 查看上下文用量、Token、工具活动和 Git 状态 | [Status Band · 状态栏](#状态栏) | 输入框上方自动显示 |
 | 回顾本轮进展、预览下一步建议并填入草稿 | [Turn Compass · 回顾与下一步](#回顾与下一步) | 输入 `/compass demo` 试用 |
-| 发送前确认粘贴的是哪张图片 | [Image Preview · 图片预览](#图片预览) | 悬停或点击图片标签 |
+| 全选草稿、编辑长文本和预览图片 | [Prompt Studio · 输入增强](#输入增强) | F6 全选，Ctrl+X 后按 E 编辑 |
 
-**适用环境**：支持 mods 的 Claude Code 交互式终端。Turn Compass 的终端交互和 Resume Lens 在 Claude Code 2.1.358 上验证，其他三个插件在 2.1.332 上验证。这些是测试版本，不是最低版本要求。
+**适用环境**：支持 mods 的 Claude Code 交互式终端。Prompt Studio、Turn Compass 的终端交互和 Resume Lens 在 Claude Code 2.1.358 上验证，其他两个插件在 2.1.332 上验证。这些是测试版本，不是最低版本要求。
 
 ## 快速安装
 
@@ -60,12 +60,12 @@ claude plugin install status-band@claude-code-mods --scope user
 claude plugin install turn-compass@claude-code-mods --scope user
 ```
 
-**图片预览**
+**Prompt Studio · 输入增强**
 
-如果已经安装 Better Claude 的同名插件，先[停用旧副本](#图片预览)，避免两个来源同时生效。
+如果已经安装 Better Claude 市场的 Image Preview，先[停用旧副本](#输入增强)，避免两套图片预览同时生效。本市场旧版用户请按[迁移步骤](plugins/prompt-studio/README.zh-CN.md#从-image-preview-迁移)核对安装作用域。
 
 ```sh
-claude plugin install image-preview@claude-code-mods --scope user --config window=true
+claude plugin install prompt-studio@claude-code-mods --scope user
 ```
 
 ### 第三步：重新启动 Claude Code
@@ -162,9 +162,13 @@ Turn Compass 默认不调用模型。安装后在新会话中先试长文本示�
 
 自动模式用 `/compass on`，关闭用 `/compass off`。生成会将对话摘录交给独立模型，默认 Haiku 5.5，可能产生费用。默认每次加载最多调用 20 次，可用 `/compass stats` 查看用量。详见 [Turn Compass 安装、语言和模型配置](plugins/turn-compass/README.md)。
 
-## 图片预览
+## 输入增强
 
-在全屏终端中粘贴图片，将鼠标移到输入框上方的 `[Image #1]` 标签预览，移开鼠标即可关闭。点击标签可以用系统图片查看器打开原图。
+**F6** 或 **Ctrl+X 后按 S** 全选草稿；**Ctrl+X 后按 E** 打开多行编辑缓冲或附件浏览器。已有文字时，先点编辑区确认焦点再输入；面板只复制修改，不自动覆盖草稿。
+
+在全屏终端把鼠标移到文本或图片标签上可以速览，移开即收起。混合草稿中，点击标签打开完整预览，**‹ / ›** 按草稿顺序切换文本和图片；只有图片时，点击标签用系统查看器打开。
+
+安装后正常启动 Claude Code 即可。如果插件拿不到折叠块原文，关闭面板后按 **Ctrl+G**，在自己配置的外部编辑器里查看或修改整稿。悬停和点击预览都不会自动导出草稿或调用模型。
 
 如果已安装来自 Better Claude 市场的同名副本，可先停用它。这不会卸载旧副本：
 
@@ -175,10 +179,10 @@ claude plugin disable image-preview@better-claude --scope user
 默认允许使用桌面浮窗。如果希望只在终端里预览，打开配置并关闭 **Preview in a window**：
 
 ```text
-/plugin configure image-preview@claude-code-mods
+/plugin configure prompt-studio@claude-code-mods
 ```
 
-悬停效果取决于终端的鼠标和图片支持。SSH 环境不使用桌面浮窗。详见 [Image Preview 平台要求（英文）](plugins/image-preview/README.md)。该文档保留了上游安装示例，安装本仓库版本请使用[快速安装](#快速安装)中的命令。
+SSH 不打开远端桌面窗口。已安装旧版 Image Preview 的用户请看[迁移说明](plugins/prompt-studio/README.zh-CN.md#从-image-preview-迁移)，不要仅靠更新市场判断安装成功。维护者请看[开发与验收指南](plugins/prompt-studio/DEVELOPMENT.md)。
 
 ## 更新与卸载
 
@@ -195,7 +199,7 @@ claude plugin update resume-lens@claude-code-mods --scope user
 claude plugin update prompt-timeline@claude-code-mods --scope user
 claude plugin update status-band@claude-code-mods --scope user
 claude plugin update turn-compass@claude-code-mods --scope user
-claude plugin update image-preview@claude-code-mods --scope user
+claude plugin update prompt-studio@claude-code-mods --scope user
 ```
 
 **卸载**：只执行要移除的插件对应的那一行。
@@ -205,7 +209,7 @@ claude plugin uninstall resume-lens@claude-code-mods --scope user
 claude plugin uninstall prompt-timeline@claude-code-mods --scope user
 claude plugin uninstall status-band@claude-code-mods --scope user
 claude plugin uninstall turn-compass@claude-code-mods --scope user
-claude plugin uninstall image-preview@claude-code-mods --scope user
+claude plugin uninstall prompt-studio@claude-code-mods --scope user
 ```
 
 确定不再使用本市场的任何插件后，才需要移除市场：
@@ -242,4 +246,4 @@ Resume Lens 只在本地读取历史记录，不发起模型请求，也不保�
 
 - [插件市场清单](.claude-plugin/marketplace.json)：核对插件名称和来源。
 - [上游来源与设计致谢](README.md#upstream--acknowledgments)：区分直接引入的源码与设计参考。
-- [Image Preview 许可证](plugins/image-preview/LICENSE)：本仓库保留上游许可和署名。
+- [Image Preview 许可证](plugins/prompt-studio/LICENSE)：本仓库保留上游许可和署名。

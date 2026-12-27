@@ -1,4 +1,4 @@
-# Image Preview
+# Image Preview in Prompt Studio
 
 A Claude Code mod: hover a pasted `[Image #1]` and the picture opens by the pointer, in a small window of its own or drawn in the terminal. Click it and the image opens in the system's viewer.
 
@@ -8,7 +8,7 @@ A Claude Code mod: hover a pasted `[Image #1]` and the picture opens by the poin
 ❯ what is wrong in this screenshot? [Image #1]
 ```
 
-- **While you write**: paste an image and a row above the prompt lists its `[Image #N]`. Put the pointer on one and its preview opens; move it off and the preview closes. Click it and the image opens in Preview on macOS, in the system's viewer elsewhere.
+- **While you write**: hover `[Image #N]` for a preview, including in mixed drafts and while the gallery is open. With images alone, click to open the system viewer. With a mix of attachments or an active gallery, click the chip to preview in the pane. Use ‹ / › to switch between images and text, and Open for the system viewer. When a mixed draft has neither a window nor a transcript row for the card, Studio draws a small color thumbnail above the prompt instead.
 - **After you send it**: put the pointer on an `[Image #N]` in the first line of the prompt you sent, or on the `⎿ [Image #N]` rows Claude Code lists under it, and its preview opens. Click the `[Image #N]` in the prompt to open the image.
 
 The preview shows only while the pointer is on the `[Image #N]` that opened it. Typing, sending the prompt or a click closes it, and so does the transcript moving under a sent prompt's; moving the pointer on the `[Image #N]` again opens it again.
@@ -50,13 +50,6 @@ The card floats over the transcript and moves nothing: the transcript does not s
 
 Warp speaks the kitty graphics protocol, but not the Unicode placeholders Claude Code draws pictures with, so Warp cannot draw it in the terminal. `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` makes this mod send the picture to a terminal Claude Code does not know draws pictures; it only helps in one that supports those placeholders. It sends a PNG of up to 1024 pixels and 2 MB; a larger one is drawn in cells.
 
-## Install
-
-```text
-/plugin marketplace add midudev/better-claude
-/plugin install image-preview@better-claude
-```
-
 ## Limits
 
 - The text inside the prompt box can only be colored by a mod, not hovered, so while you write the pointer target is the row above it, not the `[Image #N]` in the box itself.
@@ -67,13 +60,13 @@ Warp speaks the kitty graphics protocol, but not the Unicode placeholders Claude
 - On Windows the first window compiles a small helper into the temp folder, which takes a second. The Windows window and converter have been written and checked (the scripts parse, the commands are tested) and have been run on Windows from WSL.
 - Under WSL (`WSL_DISTRO_NAME` is set) the session is Linux but the desktop is Windows', so the window, the converter and the viewer are Windows': a WSLg window could not tell where the pointer is over a Windows terminal.
 - Hovering needs the terminal to report mouse motion. A terminal multiplexer between Claude Code and the terminal must pass it on: in testing, herdr 0.9.1 did not, and no preview opened.
-- It reads the images Claude Code stores for the session, in its temp folder (`<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/…/images`; on Windows `<CLAUDE_CODE_TMPDIR or %TEMP%>\claude\…\images`), and keeps its shrunk copies in an `image-preview` folder beside them. Images from a session started before you installed the mod are found too; images from another session are not.
+- It reads the images Claude Code stores for the session, in its temp folder (`<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/…/images`; on Windows `<CLAUDE_CODE_TMPDIR or %TEMP%>\claude\…\images`), and keeps its shrunk copies in an `prompt-studio` folder beside them. Images from a session started before you installed the mod are found too; images from another session are not.
 - A session resumed with `--continue` draws its rows all at once, its prompts apart from the rest; the mod puts them back in order by turns. A turn with no `done` line (one interrupted) can put a card a few rows off.
 - It shrinks the picture with `sips` on macOS, ImageMagick (`magick` or `convert`) on Linux, and ImageMagick or PowerShell on Windows and under WSL (there `powershell.exe`, its variables passed through `WSLENV`). Without them, the card says it cannot read it.
 
 ## How it works
 
-One hooks module ([`hooks/register.tsx`](hooks/register.tsx)), a surface module for the pointer targets ([`hooks/chip.tsx`](hooks/chip.tsx)), a decoder ([`hooks/pixels.ts`](hooks/pixels.ts)) and the window programs ([`hooks/window.ts`](hooks/window.ts)):
+The image module ([`hooks/images.tsx`](hooks/images.tsx)), a surface module for the pointer targets ([`hooks/chip.tsx`](hooks/chip.tsx)), a decoder ([`hooks/pixels.ts`](hooks/pixels.ts)) and the window programs ([`hooks/window.ts`](hooks/window.ts)):
 
 - `prompt.edit` and a look at the box every half second (a paste puts the placeholder there without an edit event) keep the list of `[Image #N]` in the draft.
 - Each image is found in the session's temp folder, shrunk to a BMP of 800 pixels with `sips`, ImageMagick or PowerShell, and parsed into pixels; each cell is sampled from them in linear light at eight by eight points.
@@ -85,8 +78,8 @@ One hooks module ([`hooks/register.tsx`](hooks/register.tsx)), a surface module 
 ## Development
 
 ```bash
-claude plugin validate ./plugins/image-preview   # from the repository root
-claude plugin test ./plugins/image-preview       # runs hooks/register.test.tsx against the engine
+claude plugin validate ./plugins/prompt-studio   # from the repository root
+claude plugin test ./plugins/prompt-studio       # runs hooks/register.test.tsx against the engine
 ```
 
 MIT © Miguel Ángel Durán (midudev)

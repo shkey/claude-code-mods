@@ -58,6 +58,7 @@ function world (
   const runEnvs: Record<string, string>[] = []
   // What `wslpath -w` prints for a path of the WSL distro.
   const windowsPath = (path: string) => `\\\\wsl.localhost\\Ubuntu${path.replaceAll('/', '\\')}`
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: session.id }))
   on('session.root', () => ({ value: '/project/app' }))
@@ -140,10 +141,10 @@ const running = async ($: Engine, clock: { advance: (ms: number) => Promise<void
   await startSession($)
   await clock.advance(1000)
 }
-const band = ($: Engine) => $.ui.mount({ plugin: 'image-preview', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+const band = ($: Engine) => $.ui.mount({ plugin: 'prompt-studio', surface: 'terminal', component: 'AbovePrompt', props: BAND })
 const sent = ($: Engine, text: string, onScreen?: Shown, requestId = 'm-1') =>
   $.ui.mount({
-    plugin: 'image-preview',
+    plugin: 'prompt-studio',
     surface: 'terminal',
     component: 'UserMessage',
     requestId,
@@ -152,7 +153,7 @@ const sent = ($: Engine, text: string, onScreen?: Shown, requestId = 'm-1') =>
   })
 const reply = ($: Engine, requestId: string, onScreen: Shown, viewport = SCREEN) =>
   $.ui.mount({
-    plugin: 'image-preview',
+    plugin: 'prompt-studio',
     surface: 'terminal',
     component: 'AssistantMessage',
     requestId,
@@ -170,10 +171,10 @@ test('puts the image row immediately above status-band without moving unrelated 
     return $.ui.resolve(e).Box({})
   })
   await $.ui.mount({
-    plugin: 'image-preview', surface: 'terminal', component: 'AbovePromptList',
-    props: { ...BAND, rows: ['first', 'status-band', 'other', 'image-preview', 'last'].map(plugin => ({ plugin, tree: { type: 'engine', ref: 0 } })) }
+    plugin: 'prompt-studio', surface: 'terminal', component: 'AbovePromptList',
+    props: { ...BAND, rows: ['first', 'status-band', 'other', 'prompt-studio', 'last'].map(plugin => ({ plugin, tree: { type: 'engine', ref: 0 } })) }
   })
-  expect(order).toEqual(['first', 'image-preview', 'status-band', 'other', 'last'])
+  expect(order).toEqual(['first', 'prompt-studio', 'status-band', 'other', 'last'])
 })
 
 test('reads a BMP bottom-up into RGBA, top row first', () => {
@@ -223,7 +224,7 @@ test('a pasted image gets a chip above the prompt, its card shown while the poin
   await point(ui, 'chip:1')
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Raster', props: { columns: 2, rows: 1 } })
   expect(await host.find({ type: 'Text', text: /\[Image #1\] PNG · 300 KB/ })).toBeDefined()
-  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'bmp', '-Z', '800', `${FOLDER}/images/1.png`, '--out', `${FOLDER}/image-preview/1.bmp`])
+  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'bmp', '-Z', '800', `${FOLDER}/images/1.png`, '--out', `${FOLDER}/prompt-studio/1.bmp`])
 
   await point(ui, 'chip:1', 'leave')
   expect(await host.find({ key: 'image-1' })).toBeUndefined()
@@ -243,7 +244,7 @@ test('off fullscreen, with no pointer to hover, the band is left as it was', cel
   await startSession($)
   await w.clock.settle()
   const ui = await $.ui.mount({
-    plugin: 'image-preview',
+    plugin: 'prompt-studio',
     surface: 'terminal',
     component: 'AbovePrompt',
     props: BAND,
@@ -458,7 +459,7 @@ test('told the terminal draws pictures, the card sends it the picture as PNG byt
   const ui = await band($)
   await point(ui, 'chip:1')
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { png: PNG } } })
-  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'png', '-Z', '1024', `${FOLDER}/images/1.png`, '--out', `${FOLDER}/image-preview/1.view.png`])
+  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'png', '-Z', '1024', `${FOLDER}/images/1.png`, '--out', `${FOLDER}/prompt-studio/1.view.png`])
 })
 
 // What the engine says of an Image whose terminal cannot read the file, or draws no picture at all.
@@ -490,7 +491,7 @@ test('a terminal that cannot read the picture\'s file (Ghostty in a Flatpak) is 
   const ui = await band($)
   await point(ui, 'chip:1')
   await w.clock.advance(100)
-  expect(w.runs).toContainEqual(['magick', `${FOLDER}/images/1.png`, '-resize', '1024x1024>', `PNG:${FOLDER}/image-preview/1.view.png`])
+  expect(w.runs).toContainEqual(['magick', `${FOLDER}/images/1.png`, '-resize', '1024x1024>', `PNG:${FOLDER}/prompt-studio/1.view.png`])
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { png: PNG } } })
   await w.clock.advance(100)
   expect(w.blits).toEqual([{ file: `${FOLDER}/images/1.png`, format: 'png' }, { png: PNG }])
@@ -506,7 +507,7 @@ test('a terminal that draws no picture it is sent has the card open in a window 
   await w.clock.advance(300)
   expect(w.blits.map(source => Object.keys(source)[0])).toEqual(['file', 'png'])
   expect(w.windows).toHaveLength(1)
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/image-preview/1.window.png`)
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/prompt-studio/1.window.png`)
   expect(await host.find({ key: 'image-1' })).toBeUndefined()
 })
 
@@ -546,7 +547,7 @@ test('rows a resumed session draws all at once, its prompts apart, are put back 
   const first = await sent($, 'hello', { first: 0, last: 1, of: 2 }, 'm-1')
   const message = await sent($, 'look at [Image #1]', { first: 0, last: 2, of: 3 }, 'm-2')
   await reply($, 'a-1', { first: 0, last: 9, of: 10 })
-  await $.ui.mount({ plugin: 'image-preview', surface: 'terminal', component: 'TurnDuration', requestId: 't-1', props: { word: 'Baked', durationMs: 1000, onScreen: { first: 0, last: 1, of: 2 } }, viewport: SCREEN })
+  await $.ui.mount({ plugin: 'prompt-studio', surface: 'terminal', component: 'TurnDuration', requestId: 't-1', props: { word: 'Baked', durationMs: 1000, onScreen: { first: 0, last: 1, of: 2 } }, viewport: SCREEN })
   const after = await reply($, 'a-2', { first: 0, last: 1, of: 2 })
   await w.clock.advance(1000)
   expect(await first.find({ key: 'float-1' })).toBeUndefined()
@@ -666,9 +667,9 @@ test('on Linux with a display and Tk, the window is Tk\'s, showing the picture s
   await point(await band($), 'chip:1')
   await w.clock.advance(100)
   expect(w.runs).toContainEqual(['python3', '-c', 'import tkinter'])
-  expect(w.runs).toContainEqual(['magick', `${FOLDER}/images/1.png`, '-resize', '800x800>', `PNG:${FOLDER}/image-preview/1.window.png`])
+  expect(w.runs).toContainEqual(['magick', `${FOLDER}/images/1.png`, '-resize', '800x800>', `PNG:${FOLDER}/prompt-studio/1.window.png`])
   expect(w.windows[0]!.argv.slice(0, 2)).toEqual(['python3', '-c'])
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/image-preview/1.window.png`)
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/prompt-studio/1.window.png`)
 })
 
 test('on Linux with no display the band stays unchanged', async ($, on) => {
@@ -746,7 +747,7 @@ test('under WSL without ImageMagick, Windows\' PowerShell shrinks the picture fo
   await point(ui, 'chip:1')
   const at = w.runs.findIndex(argv => argv[0] === 'powershell.exe')
   expect(at).toBeGreaterThan(-1)
-  expect(w.runEnvs[at]).toMatchObject({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, IMAGE_PREVIEW_OUT: `${FOLDER}/image-preview/1.bmp`, WSLENV: 'WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_OUT/p:IMAGE_PREVIEW_FORMAT:IMAGE_PREVIEW_SIZE' })
+  expect(w.runEnvs[at]).toMatchObject({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, IMAGE_PREVIEW_OUT: `${FOLDER}/prompt-studio/1.bmp`, WSLENV: 'WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_OUT/p:IMAGE_PREVIEW_FORMAT:IMAGE_PREVIEW_SIZE' })
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Raster' })
 })
 
@@ -764,4 +765,67 @@ test('under WSL a click opens the image in Windows\' viewer, through powershell.
   expect(at).toBeGreaterThanOrEqual(0)
   expect(w.runEnvs[at]).toEqual({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, WSLENV: 'WT_SESSION:IMAGE_PREVIEW_FILE/p' })
   expect(w.runs.some(argv => argv[0] === 'xdg-open')).toBe(false)
+})
+
+
+test('三段文本与图片按位置轮播，图片页绘制真实像素并可返回首块', cells, async ($,on) => {
+  const draft = '[Pasted text #1][Pasted text #2][Pasted text #3][Image #4]'
+  const w = world(on,{draft,files:{'4.png':69}})
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  on('ui.panes',() => ({value:[{id:'prompt-studio',title:'Prompt Studio',isPlaced:true,isShown:true,isFocused:false}]}))
+  await running($,w.clock)
+  const ribbon = await band($)
+  await ribbon.press({key:'paste:32'})
+  const ui = await $.ui.mount({plugin:'prompt-studio',component:'Pane',requestId:'prompt-studio',surface:'terminal',
+    props:{title:'Prompt Studio',isFocused:true,placement:'full',bodyColumns:60,scroll:{offset:0,bodyRows:25},view:{}},viewport:SCREEN})
+  expect(await ui.find({type:'Text',text:/3\/4/})).toBeDefined()
+  await ui.press({key:'next-text'})
+  expect(await ui.find({type:'Text',text:/4\/4/})).toBeDefined()
+  expect(await ui.find({key:'image-4'})).toMatchObject({type:'Raster'})
+  expect(await ui.find({key:'open-image'})).toBeDefined()
+  expect(await ui.find({key:'edit-text'})).toBeUndefined()
+  await ui.press({key:'next-text'})
+  expect(await ui.find({type:'Text',text:/Text #1/})).toBeDefined()
+  await ui.press({key:'prev-text'})
+  expect(await ui.find({key:'image-4'})).toMatchObject({type:'Raster'})
+  expect(w.runs.some(argv => argv[0] === 'open')).toBe(false)
+  expect(w.box.text).toBe(draft)
+})
+
+test('混合草稿空会话使用原图片浮窗，切至文字时关闭，不自动打开查看器',async ($,on) => {
+  const w = world(on,{draft:'[Pasted text #1][Image #2][Pasted text #3]',files:{'2.png':69},env:{TERM_PROGRAM:'ghostty'}})
+  await running($,w.clock)
+  const ui = await band($)
+  await ui.post({isOver:true},{in:'peek:16:2'})
+  await w.clock.advance(100)
+  expect(w.windows.map(win => win.env.IMAGE_PREVIEW_FILE)).toEqual([`${FOLDER}/images/2.png`])
+  await ui.post({isOver:true},{in:'peek:26:3'})
+  await w.clock.advance(100)
+  expect(w.windows[0]!.isEnded).toBe(true)
+  expect(w.runs.some(argv => argv[0] === 'open')).toBe(false)
+})
+
+test('mixed text and image chips keep image hover preview and close on leave', cells, async ($,on) => {
+  const w = world(on,{draft:'[Pasted text #1][Image #1][Pasted text #2]',files:{'1.png':69}})
+  await running($,w.clock)
+  const host = await reply($,'mixed-host',{first:0,last:19,of:20})
+  const ui = await band($)
+  expect(await ui.find({key:'paste:16'})).toBeDefined()
+  await ui.post({isOver:true},{in:'peek:16:1'})
+  expect(await host.find({key:'image-1'})).toMatchObject({type:'Raster'})
+  await ui.post({isOver:false},{in:'peek:16:1'})
+  expect(await host.find({key:'image-1'})).toBeUndefined()
+})
+
+test('keyboard inspector draws the stored picture even without a transcript host', cells, async ($, on) => {
+  const w = world(on, { draft: '[Image #1][Image #2]', files: { '1.png': 42, '2.png': 76 } })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await startSession($)
+  await w.clock.settle()
+  await $.command.run({ command: 'studio', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 80 } })
+  const ui = await $.ui.mount({ plugin: 'prompt-studio', component: 'Pane', requestId: 'prompt-studio', surface: 'terminal',
+    props: { title: 'Prompt Studio', isFocused: true, placement: 'full', bodyColumns: 78, scroll: { offset: 0, bodyRows: 25 }, view: {} }, viewport: SCREEN })
+  expect(await ui.find({ key: 'image-1' })).toMatchObject({ type: 'Raster', props: { columns: 2, rows: 1 } })
+  await ui.press({key:'preview-10'})
+  expect(await ui.find({key:'image-2'})).toMatchObject({type:'Raster'})
 })

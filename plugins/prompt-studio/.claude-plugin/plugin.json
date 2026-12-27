@@ -1,0 +1,53 @@
+{
+  "name": "prompt-studio",
+  "version": "0.3.0",
+  "description": "Select drafts, inspect pasted text and preview images in Claude Code.",
+  "author": { "name": "shkey" },
+  "license": "MIT",
+  "keywords": [
+    "editing",
+    "paste",
+    "image",
+    "preview",
+    "mod"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "window": {
+      "type": "boolean",
+      "title": "Preview in a window",
+      "description": "Where the terminal cannot draw the picture itself or has too little transcript space, show it in a small window of its own by the pointer, outside the terminal, at full quality (macOS, Windows, and Linux with X11 and Python's tkinter). Off, hover previews use the terminal when there is room.",
+      "default": true
+    },
+    "imagePreview": {
+      "type": "boolean",
+      "title": "Preview images",
+      "description": "Preview images.",
+      "default": true
+    },
+    "textPreview": {
+      "type": "boolean",
+      "title": "Show pasted text controls",
+      "description": "Show pasted text controls.",
+      "default": true
+    },
+    "shortcuts": {
+      "type": "boolean",
+      "title": "Enable draft editing shortcuts",
+      "description": "Enable draft editing shortcuts.",
+      "default": true
+    },
+    "ctrlA": {
+      "type": "boolean",
+      "title": "Use Ctrl+A instead of line start to select the draft",
+      "description": "Use Ctrl+A instead of line start to select the draft.",
+      "default": false
+    },
+    "toolbar": {
+      "type": "boolean",
+      "title": "Always show actions for non-empty drafts",
+      "description": "Always show actions for non-empty drafts.",
+      "default": false
+    }
+  }
+}
