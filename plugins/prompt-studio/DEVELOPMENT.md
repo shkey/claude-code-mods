@@ -1,6 +1,6 @@
 # Prompt Studio 开发与验收
 
-适用对象：维护者、贡献者及协作 AI Agent。本文以 `0.3.0` 候选实现和 Claude Code `2.1.358` 为基线；可安装版本以市场与安装记录为准。使用方法见[中文指南](README.zh-CN.md)和[英文指南](README.md)，通用发布规则见[仓库 AGENTS.md](../../AGENTS.md)。
+适用对象：维护者、贡献者及协作 AI Agent。本文以 `0.3.1` 候选实现和 Claude Code `2.1.358` 为基线；可安装版本以市场与安装记录为准。使用方法见[中文指南](README.zh-CN.md)和[英文指南](README.md)，通用发布规则见[仓库 AGENTS.md](../../AGENTS.md)。
 
 ## 开发入口
 
@@ -21,7 +21,7 @@ claude --plugin-dir ./plugins/prompt-studio --settings "$settings"
 | `hooks/register.tsx`、`hooks/studio.tsx` | 生命周期、选区、预览及编辑事务。面板的放置、可见、焦点分别验证；可见不代表输入已经进入编辑区。 |
 | `hooks/draft.ts` | 标签解析、UTF-16 范围。只在同一次编辑事务能唯一关联原文时保留它，不用标签推测正文。 |
 | `hooks/chip.tsx`、`hooks/hover.tsx` | 图片指针事件和混合附件悬停感应。不要把原生 Button 改成只发 UI 消息的点击区：窄窗可能不把它视为主动打开面板。 |
-| `hooks/images.tsx`、`hooks/pixels.ts`、`hooks/window.ts` | 复用图像解码、悬浮预览、系统查看器和终端像素降级。查看器必须由显式打开触发；SSH 不开远端桌面窗口。 |
+| `hooks/images.tsx`、`hooks/pixels.ts`、`hooks/window.ts` | 按当前项目和会话解析附件路径，解码成限尺寸像素；桌面和图片协议只使用验证后的 PNG 副本。切换会话立即使旧缓存和异步任务失效；SSH 不开远端桌面窗口。 |
 | `native/preview.py`、`native/prompt-studio-editor` | 旧入口仅打印停用说明并返回非零，不接管 TTY、不打开文件或建立 IPC。 |
 
 不要把完整草稿、粘贴原文或真实会话信息写入日志、持久状态和测试夹具。不要读剪贴板来猜测旧块的来源，不要把预览转成模型提交。草稿变化、文本分块歧义或回填失败时，不替用户覆盖草稿。没有原文就明确指引手动 Ctrl+G。不要恢复 PTY 注键、读取宿主编辑临时文件或通过环境变量开启旁路。只有宿主提供与用户操作绑定的原文和编辑接口时，才重新评估单块编辑。
@@ -40,10 +40,11 @@ sh -n plugins/prompt-studio/native/prompt-studio-editor
 python3 -I scripts/check-studio-tty.py
 python3 -I scripts/check-studio-preview.py
 python3 -I scripts/check-studio-preview.py --buffer
+python3 -I scripts/check-studio-preview.py --switch-image
 git diff --check HEAD
 ```
 
-默认 PTY 回归覆盖宽窄窗的图文悬停、混合导航及读回；可用 `--hover`、`--mixed` 或 `--triple` 单跑。`--buffer` 另测编辑缓冲、失焦回车及原生撤销。停用入口回归与宿主外部编辑器回归分开：前者检查不会修改文件或接管终端，后者用只读合成编辑命令验证宿主交付的整稿字节，均不等于实测用户配置的编辑器。
+默认 PTY 回归覆盖宽窄窗的图文悬停、混合导航及读回；可用 `--hover`、`--mixed` 或 `--triple` 单跑。`--buffer` 另测编辑缓冲、失焦回车及原生撤销。`--switch-image` 用真实 `/clear` 和两张不同颜色的图片验证新会话像素；引擎测试另覆盖同号复用、晚到解码与拒绝打开。停用入口回归与宿主外部编辑器回归分开：前者检查不会修改文件或接管终端，后者用只读合成编辑命令验证宿主交付的整稿字节，均不等于实测用户配置的编辑器。
 
 **人工终端补测**：用两段合成文本夹一张 PNG，分别测宽窗停靠和窄窗内联。验收图文悬停及移出、混合导航、图片实际像素；无正文时应显示折叠提示，不能声称已有速览。关面板后按 Ctrl+G 确认可用个人编辑器；保存、取消、焦点以及输入法行为按实际编辑器分别记录。
 

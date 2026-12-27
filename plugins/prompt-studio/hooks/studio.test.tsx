@@ -1,4 +1,7 @@
 import { expect, test } from 'claude-code/testing'
+import type { EngineInterface, Hook, On } from 'claude-code'
+import { endImages, openableImages, startImages } from './images'
+import { reset, studio } from './studio'
 import { blocks, planEdit, capture } from './draft'
 
 const log = '[Pasted text #1 +128 lines]'
@@ -32,4 +35,37 @@ test('only an exact, isolated collapse can own the original; never infer it by l
   }
   expect(capture(log,'',raw,log+log)).toBeUndefined()
   expect(capture('','',log,log)).toBeUndefined()
+})
+
+test('晚到的宿主编辑不把上一会话的内容送入新面板', async () => {
+  const hooks = new Map<string,unknown>()
+  studio(((name:string, ...rest:unknown[]) => { hooks.set(name,rest.at(-1)) }) as On,{imagePreview:false})
+  const editHook = hooks.get('prompt.edit') as Hook<'prompt.edit'>
+  let draws = 0
+  const engine = {ui:{invalidate:() => { draws++ }}} as unknown as EngineInterface
+  const reply = box('[Pasted text #1]')
+  const next = async () => { reset(); return reply }
+  expect(await editHook(engine,edit('','旧文本\n另一行'),next as unknown as Parameters<typeof editHook>[2])).toEqual(reply)
+  expect(draws).toBe(0)
+})
+
+test('宿主拒绝清理旧状态不会把下一次会话重绑也锁死', async () => {
+  let id = 'qa-a', refuse = true
+  const engine = {
+    session:{id:async () => id}, env:{get:async () => undefined}, prompt:{read:async () => box('')},
+    state:{get:async () => ({version:0}),set:async () => {
+      if (refuse) throw new Error('synthetic state failure')
+      return {isSet:true,version:1}
+    }},
+    ui:{log:() => undefined}
+  } as unknown as EngineInterface
+  endImages()
+  await startImages(engine,false,{})
+  expect(await openableImages(engine)).toBeUndefined()
+  refuse = false
+  id = 'qa-b'
+  endImages()
+  await startImages(engine,false,{})
+  expect((await openableImages(engine))?.size).toBe(0)
+  endImages()
 })

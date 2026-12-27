@@ -1,5 +1,5 @@
 import type { Elements, EngineInterface as Engine, EventOf, PromptBox, Register, RenderElement } from 'claude-code'
-import { hoverImage, inspectImage, openImage, smallImage, trackEdit } from './images'
+import { hoverImage, inspectImage, openableImages, openImage, smallImage, trackEdit } from './images'
 import { blocks, capture, LIMIT, opaque, plain, planEdit, titleOf } from './draft'
 import type { Block } from './draft'
 
@@ -15,14 +15,14 @@ let images = true, pastes = true
 const originals = new Map<string,string>()
 let selected: PromptBox | undefined
 let editor: Editor | undefined
-let last = '', revision = 0, paintId = 0
+let last = '', revision = 0, paintId = 0, lifecycle = 0
 let hover: Block | undefined
 let items: Block[] = []
 let page = 0
 const visible = (b: Block) => b.kind === 'image' ? images : b.kind === 'text' ? pastes : images || pastes
 
 export function reset () {
-  ++revision; ++paintId
+  ++lifecycle; ++revision; ++paintId
   originals.clear()
   selected = editor = undefined
   hover = undefined
@@ -90,12 +90,13 @@ let reseating: Editor | undefined
 async function open ($: Engine, preview?: Block) {
   if (opening || editor?.copying) return
   opening = true
+  const token = lifecycle
   try {
     await cancel($)
     const previous = editor
     const existing = previous && (await $.ui.panes()).find(p => p.id === ID)
     const base = await $.prompt.read()
-    if (editor !== previous) return
+    if (lifecycle !== token || editor !== previous) return
     observe($,base.text)
     if (preview && !items.includes(preview)) {
       $.ui.toast('Draft changed · click the text again'); return
@@ -189,7 +190,10 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
     if (hover?.kind === 'text') draw($)
   }
   const compact = e.props.bodyColumns < 52
+  const canOpen = images && b.base.text.includes('[Image #') ? await openableImages($) : undefined
+  if (b !== editor) return <Text dimColor>Reopen Prompt Studio to refresh.</Text>
   const close = () => $.ui.close({id:ID})
+  const viewImage = (id:number) => { if (b === editor) return openImage($,id) }
   if (b.preview) {
     const item = b.preview
     const stale = b.version !== revision
@@ -201,13 +205,14 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
     const raw = stale || item.kind !== 'text' ? undefined : originals.get(item.label)
     const move = (delta:number) => open($,items[(index+delta+items.length)%items.length]!)
     const picture = !stale && item.kind === 'image' && await inspectImage($,$.ui.resolve(e),item.id,e.props.bodyColumns-2,e.props.scroll.bodyRows-3)
+    if (b !== editor) return <Text dimColor>Reopen Prompt Studio to refresh.</Text>
     return <Box flexDirection="column">
       <Box columnGap={1} flexWrap="wrap">
         <Text color="claude" bold>{title.padEnd(titleWidth)}</Text>
         {multiple && <Button key="prev-text" plain onPress={() => move(-1)}>‹</Button>}
         {multiple && <Text dimColor>{`${index+1}/${items.length}`}</Text>}
         {multiple && <Button key="next-text" plain onPress={() => move(1)}>›</Button>}
-        {picture && <Button key="open-image" plain onPress={() => openImage($,item.id)}>Open</Button>}
+        {!stale && item.kind === 'image' && canOpen?.has(item.id) && <Button key="open-image" plain onPress={() => viewImage(item.id)}>Open</Button>}
         {raw && <Button key="copy-text" plain onPress={() => copy($,raw)}>Copy</Button>}
         <Button key="list" plain onPress={() => open($)}>All</Button>
         <Button key="cancel" plain onPress={close}>Close</Button>
@@ -224,6 +229,7 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
   const list = b.version === revision ? items : blocks(b.base.text).filter(visible)
   const imageId = b.image ?? list.find(item => item.kind === 'image')?.id
   const preview = imageId !== undefined && await inspectImage($,$.ui.resolve(e),imageId,e.props.bodyColumns-2,e.props.scroll.bodyRows-9)
+  if (b !== editor) return <Text dimColor>Reopen Prompt Studio to refresh.</Text>
   const replace = () => {
     if (!b.find || b.copying) return
     const parts = b.value.split(b.find)
@@ -247,7 +253,7 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
         <Button key={`inspect-${item.start}`} plain onPress={() => open($,item)}>{titleOf(item)}</Button>
         {item.kind === 'image' ? <Box columnGap={1}>
           <Button key={`preview-${item.start}`} plain onPress={() => { b.image = item.id; draw($) }}>Preview</Button>
-          <Button key={`open-${item.start}`} plain onPress={() => openImage($,item.id)}>Open image</Button>
+          {canOpen?.has(item.id) && <Button key={`open-${item.start}`} plain onPress={() => viewImage(item.id)}>Open image</Button>}
         </Box>
           : item.kind !== 'text' ? <Text dimColor>Reference only</Text>
           : originals.has(item.label) ? <Text dimColor wrap="truncate-end">{originals.get(item.label)!.slice(0,100).replace(/\s+/g,' ')}</Text>
@@ -300,7 +306,6 @@ export function studio (on: Parameters<Register>[0], config: Parameters<Register
   options = config
   images = options.imagePreview !== false
   pastes = options.textPreview !== false
-  on('session.load', async (_,e,next) => { const r = await next(e); if (r.id) reset(); return r })
   on('command.run', {command:'studio'}, async ($) => { await open($); return {} })
   on('ui.close',{id:ID},($,e,next) => {
     if (e.origin.kind !== 'plugin' || reseating !== editor) {
@@ -365,21 +370,24 @@ export function studio (on: Parameters<Register>[0], config: Parameters<Register
     return next(e)
   })
   on('prompt.edit',async ($,e,next) => {
+    const token = lifecycle
     const openEditor = editor
-    if (openEditor && (e.inputText || e.start !== e.end) && await showing($) && editor === openEditor) {
+    if (openEditor && (e.inputText || e.start !== e.end) && await showing($) && token === lifecycle && editor === openEditor) {
       openEditor.error = 'Click the field to edit · Esc to close'; draw($)
       return {text:e.text,cursor:e.cursor}
     }
+    if (token !== lifecycle) return next(e)
     const range = planEdit(selected,e)
     const wasSelected = !!selected
     selected = undefined; ++paintId
     const change = range ? {...e,...range} : e
     const result = await next(change)
+    if (token !== lifecycle) return result
     if (change.inputText && opaque(change.inputText)) originals.clear()
     observe($,result.text)
-    if (images && (result.text.includes('[Image #') || e.text.includes('[Image #'))) await trackEdit($,result.text)
     if (wasSelected) draw($)
     if (change.inputText) own($,change.text.slice(0,change.start),change.text.slice(change.end),change.inputText,result.text)
+    if (images && (result.text.includes('[Image #') || e.text.includes('[Image #'))) await trackEdit($,result.text)
     return result
   })
 }

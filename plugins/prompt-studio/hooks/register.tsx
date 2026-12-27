@@ -1,49 +1,79 @@
-import type { Register } from 'claude-code'
+import type { EngineInterface as Engine, Register } from 'claude-code'
 import { endImages, imageHooks, sentImages, sizeImages, startImages, syncImages } from './images'
 import { studio, band, observe, reset } from './studio'
 
+type Lifecycle = { epoch:number; poll?:{cancel():void}; enabled:boolean; terminal:boolean; interactive:boolean; ended?:string }
+
+function restartPoll ($: Engine, state: Lifecycle, token: number) {
+  if (!state.enabled || !state.interactive) return
+  let busy = false
+  state.poll = $.clock.every(500, () => {
+    if (busy || state.epoch !== token) return
+    busy = true
+    void (async () => {
+      const id = await $.session.id()
+      if (!id || id === state.ended || state.epoch !== token) return
+      const current = await $.prompt.read()
+      if (await $.session.id() !== id || state.epoch !== token) return
+      observe($,current.text)
+      await syncImages($,current.text)
+    })().catch(() => {
+      if (state.epoch === token) $.ui.log('Prompt Studio: image refresh failed',{to:'debug'})
+    }).finally(() => { busy = false })
+  })
+}
+
+async function attach ($: Engine, state: Lifecycle, token: number, options: Parameters<Register>[1]) {
+  if (!state.terminal || state.epoch !== token) return
+  const box = state.enabled ? await startImages($,state.interactive,options) : await $.prompt.read()
+  if (state.epoch !== token) return
+  observe($,box.text)
+  restartPoll($,state,token)
+}
+
 export const register: Register = (on, options) => {
   const enabled = options.imagePreview !== false
-  let poll: { cancel(): void } | undefined
-  let epoch = 0
+  const state: Lifecycle = {epoch:0,enabled,terminal:false,interactive:false}
   studio(on, options)
   if (enabled) imageHooks(on)
   on('session.start', async ($, e, next) => {
     reset()
-    poll?.cancel()
-    const token = ++epoch
+    state.poll?.cancel()
+    state.ended = undefined
+    endImages()
+    const token = ++state.epoch
+    state.terminal = e.surface === 'terminal'
+    state.interactive = state.terminal && e.isInteractive
     await $.command.register({ name: 'studio', description: 'Edit a draft or inspect attachments. Ctrl+X S selects, Ctrl+X E edits.' })
     const result = await next(e)
-    if (e.surface !== 'terminal') return result
-    const box = enabled ? await startImages($, e.isInteractive, options) : await $.prompt.read()
-    observe($, box.text)
-    if (enabled && e.isInteractive) {
-      // 某些宿主的图片粘贴不经过 prompt.edit。只保留一个轮询器。
-      let busy = false
-      poll = $.clock.every(500, () => {
-        if (busy || epoch !== token) return
-        busy = true
-        void $.prompt.read().then(current => {
-          if (epoch !== token) return
-          observe($, current.text)
-          return syncImages($, current.text)
-        }).catch(() => {
-          if (epoch === token) $.ui.log('Prompt Studio: image refresh failed', { to: 'debug' })
-        }).finally(() => { busy = false })
-      })
-    }
+    await attach($,state,token,options)
+    return result
+  })
+  on('session.load', async ($, e, next) => {
+    const result = await next(e)
+    if (!result.id || await $.session.id() !== result.id) return result
+    const token = ++state.epoch
+    state.poll?.cancel()
+    state.ended = undefined
+    endImages()
+    reset()
+    await attach($,state,token,options)
     return result
   })
   on('session.end', ($, e, next) => {
-    ++epoch
-    poll?.cancel()
+    const token = ++state.epoch
+    state.poll?.cancel()
+    state.ended = e.sessionId
     reset()
-    endImages()
+    endImages(e.sessionId)
+    // /clear 之后不一定再收到 session.start；只轮询新 ID。
+    if (e.reason === 'clear') restartPoll($,state,token)
     return next(e)
   })
   on('prompt.submit', async ($, e, next) => {
+    const token = state.epoch
     const result = await next(e)
-    if (e.origin.kind !== 'composer') return result
+    if (state.epoch !== token || e.origin.kind !== 'composer') return result
     reset()
     if (enabled) await sentImages($, e.text)
     return result

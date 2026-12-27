@@ -3,7 +3,7 @@ import type { Elements, EngineInterface, EventOf, ImageSource, Register, RenderE
 
 import { fit, parseBmp, toCells } from './pixels'
 import type { Pixels } from './pixels'
-import { LINUX, MACOS, OPEN_FILE, WINDOWS, WINDOWS_CONVERT, powershell } from './window'
+import { LINUX, MACOS, WINDOWS, WINDOWS_CONVERT, powershell } from './window'
 import type { Picture, Shown } from '../types'
 
 type Engine = EngineInterface
@@ -22,6 +22,9 @@ const hosting = atom({ plugin: 'prompt-studio', key: 'hosting' } as const, false
 
 const TOKEN = /\[Image #(\d+)\]/g
 const NOT_STORED = 'not stored in this session'
+const UNSAFE_IMAGE = 'unsupported or unverified image'
+const FILE_LIMIT = 32 * 1024 * 1024
+const FORMAT = /^(?:png|jpe?g|gif|webp|bmp)$/
 // The longest side a picture is shrunk to before it is sampled into cells, eight points a cell across.
 const SOURCE_PIXELS = 800
 const MAX_COLUMNS = 160
@@ -72,6 +75,11 @@ let isChecking = false
 let canWindow = false
 let remote = false
 let sessionId: string | undefined
+let endedId: string | undefined
+let generation = 0
+let rebinding = Promise.resolve()
+let readyGeneration = -1
+const live = (token: number) => token === generation && sessionId !== undefined
 let folder: string | undefined
 let madeFolder: string | undefined
 // Claude Code's temp folder for every session of this user.
@@ -92,11 +100,13 @@ let windowing: Platform | undefined
 let window: { id: number; isOpen: boolean } | undefined
 // The pictures read, shrunk, by id; the cells drawn of them, by id and size.
 const thumbs = new Map<number, Pixels>()
-const loading = new Set<number>()
+const loading = new Map<number,number>()
 const failed = new Set<number>()
 const cells = new Map<string, string>()
 // The PNG bytes, base64, sent to a terminal that is not known to read files, by id.
 const views = new Map<number, string>()
+const encoding = new Map<string,Promise<boolean>>()
+let viewer: {close():void} | undefined
 // Each transcript row drawn, by requestId: which it is, when first drawn, whether in the batch the
 // session (or a reload) starts by drawing, and which of its rows show. Whether that batch is still
 // coming in. How many times a row was added or moved, and how many when the card opened. And the
@@ -148,26 +158,54 @@ async function crossing ($: Engine, command: Command): Promise<Command> {
   return { argv: ['powershell.exe', ...command.argv.slice(1)], env: { ...command.env, WSLENV: [inherited, ...names].filter(Boolean).join(':') } }
 }
 
-/** Forgets what was read in another session: after /clear the ids start again from 1. */
+function invalidateImages () {
+  ++generation
+  closeWindow()
+  viewer?.close()
+  viewer = undefined
+  sessionId = folder = madeFolder = undefined
+  thumbs.clear(); failed.clear(); loading.clear(); cells.clear(); views.clear(); encoding.clear()
+  rows.clear()
+  cachedOrder = undefined
+  cachedOrderSeen = -1
+  moves++
+  draftIds = []
+  hasShown = isDrawing = isChecking = false
+}
+
+/** 重新绑定时先失效内存缓存；等待原先的状态写入走完，再清理宿主状态。 */
 async function follow ($: Engine) {
-  const id = await $.session.id()
-  if (id === sessionId) return
-  // The rows drawn so far are this session's, unless another came before it.
-  if (sessionId !== undefined) {
-    rows.clear()
-    cachedOrder = undefined
-    cachedOrderSeen = -1
-    moves++
+  const before = generation
+  const id = await $.session.id().catch(() => undefined)
+  if (!id || id === endedId || before !== generation) return
+  if (id !== sessionId) {
+    invalidateImages()
+    sessionId = id
+    const token = generation
+    rebinding = Promise.all([rebinding.catch(() => undefined),changing]).then(async () => {
+      if (!live(token)) return
+      await update($, pictures, all => live(token) ? {} : all)
+      await update($, draft, all => live(token) ? [] : all)
+      if (!live(token)) return
+      await change($, () => null)
+      if (live(token)) readyGeneration = token
+    }).catch(() => {
+      if (live(token)) $.ui.log('Prompt Studio: could not reset image state',{to:'debug'})
+    })
   }
-  sessionId = id
-  folder = undefined
-  madeFolder = undefined
-  thumbs.clear()
-  failed.clear()
-  cells.clear()
-  views.clear()
-  await update($, pictures, () => ({}))
-  await change($, () => null)
+  const token = generation
+  await rebinding
+  return live(token) && readyGeneration === token ? token : undefined
+}
+
+async function inSession ($: Engine, token: number) {
+  return live(token) && await $.session.id().catch(() => undefined) === sessionId && live(token)
+}
+
+// 渲染阶段只读；不会在宿主绘图钩子里重绑会话或清理状态。
+async function renderedSession ($: Engine) {
+  const token = generation
+  return readyGeneration === token && await inSession($,token) ? token : undefined
 }
 
 /**
@@ -189,28 +227,81 @@ async function tempFolder ($: Engine) {
  * Claude Code's temp folder for this session, where a pasted image is stored as
  * `images/<N>.<ext>`: `<temp folder>/<project path, dashed>/<session id>`.
  */
-async function sessionFolder ($: Engine) {
-  if (folder) return folder
-  const id = await $.session.id()
-  const root = (temp ??= await tempFolder($))
-  const names = new Set([await $.session.root(), await $.session.cwd()].map(path => path.replace(/[^a-zA-Z0-9]/g, '-')))
-  for (const name of names) {
-    if (await $.fs.exists(`${root}/${name}/${id}/images`)) return (folder = `${root}/${name}/${id}`)
-  }
-  // A project path too long for a folder name gets a hash after it: look for the session instead.
-  for (const entry of await $.fs.list(root).catch(() => [])) {
-    if (entry.kind === 'dir' && (await $.fs.exists(`${root}/${entry.name}/${id}/images`))) {
-      return (folder = `${root}/${entry.name}/${id}`)
-    }
-  }
-  return undefined
+const canonical = (path: string) => path.replaceAll('\\','/').replace(/\/+$/,'')
+
+// 根路径可能经过系统的 /tmp 别名，但会话、images 与缓存目录都必须是其直属非链接目录。
+async function directory ($: Engine, path: string, parent?: string) {
+  const info = await $.fs.stat(path,{resolve:true}).catch(() => undefined)
+  if (info?.kind !== 'dir' || info.isLink || !info.realPath) return
+  const actual = canonical(info.realPath)
+  if (parent === undefined || actual === `${parent}/${canonical(path).split('/').at(-1)}`) return actual
 }
 
-async function fileOf ($: Engine, id: number) {
-  const found = await sessionFolder($)
-  if (!found) return undefined
-  const name = (await $.fs.list(`${found}/images`).catch(() => [])).find(entry => entry.name.startsWith(`${id}.`))?.name
-  return name && /^\d+\.[a-z]+$/.test(name) ? `${found}/images/${name}` : undefined
+async function sessionFolder ($: Engine, token: number) {
+  if (!live(token)) return
+  if (folder) return folder
+  const id = sessionId!
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) return
+  const root = (temp ??= await tempFolder($))
+  const actual = await directory($, root)
+  if (!actual || !live(token)) return
+  const names = new Set([await $.session.root(), await $.session.cwd()].map(path => path.replace(/[^a-zA-Z0-9]/g, '-')))
+  // 无法从当前项目路径推导目录名时安全降级，不按会话 ID 扫描其他项目。
+  for (const name of names) {
+    if (!live(token)) return
+    const project = await directory($, `${root}/${name}`, actual)
+    if (!project) continue
+    const path = `${root}/${name}/${id}`
+    const resolved = await directory($, path, project)
+    if (!resolved || !await $.fs.exists(`${path}/images`)) continue
+    if (live(token)) return (folder = path)
+  }
+}
+
+async function childDirectory ($: Engine, token: number, child: 'images' | 'prompt-studio') {
+  const path = await sessionFolder($,token)
+  if (!path || !temp || !live(token)) return
+  const root = await directory($,temp)
+  const name = path.slice(temp.length+1).split('/')[0]!
+  const project = root && await directory($,`${temp}/${name}`,root)
+  const parent = project && await directory($,path,project)
+  if (!parent || !live(token)) return
+  const real = await directory($,`${path}/${child}`,parent)
+  if (real && live(token)) return {path:`${path}/${child}`,real}
+}
+
+function matchesHeader (format: string, bytes: Uint8Array) {
+  const prefix = (at: number, signature: number[]) => signature.every((n,i) => bytes[at+i] === n)
+  const ascii = (at: number, signature: string) => [...signature].every((ch,i) => bytes[at+i] === ch.charCodeAt(0))
+  switch (format) {
+    case 'png': return prefix(0,[137,80,78,71,13,10,26,10])
+    case 'jpg': case 'jpeg': return prefix(0,[255,216,255])
+    case 'gif': return ascii(0,'GIF87a') || ascii(0,'GIF89a')
+    case 'webp': return ascii(0,'RIFF') && ascii(8,'WEBP')
+    case 'bmp': return ascii(0,'BM')
+    default: return false
+  }
+}
+
+async function checkedImage ($: Engine, folder: {path:string;real:string}, name: string, format: string, limit = FILE_LIMIT) {
+  const path = `${folder.path}/${name}`
+  const info = await $.fs.stat(path,{resolve:true}).catch(() => undefined)
+  if (info?.kind !== 'file' || info.isLink || !info.realPath || canonical(info.realPath) !== `${folder.real}/${name}` || info.size < 8 || info.size > limit) return
+  const {base64} = await $.fs.read(path,{as:'bytes',length:16})
+  if (matchesHeader(format,Uint8Array.fromBase64(base64))) return {path,size:info.size,format}
+}
+
+async function fileOf ($: Engine, id: number, token: number) {
+  const dir = await childDirectory($,token,'images')
+  if (!dir) return
+  const entries = (await $.fs.list(dir.path).catch(() => [])).filter(entry => entry.name.startsWith(`${id}.`))
+  if (!entries.length) return
+  const entry = entries[0]!
+  const format = entry.name.slice(entry.name.lastIndexOf('.')+1)
+  if (entries.length !== 1 || entry.kind !== 'file' || entry.isLink || !/^\d+\.[a-z]+$/.test(entry.name) || !FORMAT.test(format)) throw new Error(UNSAFE_IMAGE)
+  const file = await checkedImage($,dir,entry.name,format)
+  if (!file) throw new Error(UNSAFE_IMAGE)
+  return file
 }
 
 /** Runs the first converter that works here, and remembers it. */
@@ -249,91 +340,130 @@ async function makeFolder ($: Engine, path: string) {
   madeFolder = path
 }
 
-async function decode ($: Engine, file: string, out: string): Promise<Pixels> {
-  const isConverted = await convert($, name => shrink(name, file, out, 'bmp', String(SOURCE_PIXELS)))
+async function decode ($: Engine, file: string, dir: {path:string;real:string}, raster: string): Promise<Pixels> {
+  const out = `${dir.path}/${raster}`
+  const isConverted = await convert($, tool => shrink(tool,file,out,'bmp',String(SOURCE_PIXELS)))
   if (!isConverted) throw new Error('needs sips (macOS), ImageMagick or PowerShell (Windows) to read it')
-  const { base64 } = await $.fs.read(out, { as: 'bytes' })
+  if (!await checkedImage($,dir,raster,'bmp',4*1024*1024)) throw new Error(UNSAFE_IMAGE)
+  const {base64} = await $.fs.read(out,{as:'bytes'})
   return parseBmp(Uint8Array.fromBase64(base64))
 }
 
-/** A PNG of the picture for the terminal to draw itself: the file, or a copy converted beside the cache. */
-async function pngOf ($: Engine, file: string, out: string) {
-  if (file.endsWith('.png')) return file
-  return (await convert($, name => shrink(name, file, out, 'png'))) ? out : undefined
+/** 已解码的 BMP 转为单帧 PNG；查看器和图片协议都不接收宿主原文件。 */
+async function normalizedPng ($: Engine, raster: string, token: number) {
+  const dir = await childDirectory($,token,'prompt-studio')
+  const source = dir && await checkedImage($,dir,raster,'bmp')
+  if (!dir || !source || !await inSession($,token)) return
+  const name = `${raster.slice(0,-4)}.png`
+  const out = `${dir.path}/${name}`
+  if (!await $.fs.exists(out)) {
+    if (!await inSession($,token)) return
+    let pending = encoding.get(raster)
+    if (!pending) {
+      pending = convert($,tool => shrink(tool,source.path,out,'png',`${VIEW_PIXELS}>`))
+      encoding.set(raster,pending)
+    }
+    try { if (!await pending) return } finally {
+      if (encoding.get(raster) === pending) encoding.delete(raster)
+    }
+  } else {
+    const pending = encoding.get(raster)
+    if (pending && !await pending) return
+  }
+  const file = await checkedImage($,dir,name,'png',VIEW_BYTES)
+  return file && live(token) ? file.path : undefined
 }
 
-/** The picture shrunk to a PNG, base64, for a terminal sent the bytes: none past what one may take. */
-async function viewOf ($: Engine, file: string, out: string) {
-  const isConverted = await convert($, name => shrink(name, file, out, 'png', `${VIEW_PIXELS}>`))
-  if (!isConverted || (await $.fs.stat(out)).size > VIEW_BYTES) return undefined
-  return (await $.fs.read(out, { as: 'bytes' })).base64
-}
-
-/** Reads image `id` once: its file, then its pixels, shrunk; the drawings that wait on it redraw. */
+/** Reads and decodes an image for this generation; old tasks cannot publish or clear a new task. */
 async function load ($: Engine, id: number) {
-  if (thumbs.has(id) || loading.has(id) || failed.has(id)) return
-  const loadingIn = sessionId
-  loading.add(id)
+  const token = generation
+  if (!live(token) || thumbs.has(id) || loading.has(id) || failed.has(id)) return
+  loading.set(id,token)
   let picture: Picture
   try {
-    // The engine writes the file just after the paste puts the placeholder in the box.
-    let file = await fileOf($, id)
-    for (let tries = 0; !file && tries < WAIT_TRIES; tries++) {
+    let file = await fileOf($,id,token)
+    for (let tries = 0; !file && live(token) && tries < WAIT_TRIES; tries++) {
       await $.clock.sleep(WAIT_MS)
-      file = await fileOf($, id)
+      file = await fileOf($,id,token)
     }
+    if (!await inSession($,token)) return
     if (!file) throw new Error(NOT_STORED)
-
-    const cache = `${await sessionFolder($)}/prompt-studio`
-    await makeFolder($, cache)
-    const pixels = await decode($, file, `${cache}/${id}.bmp`)
-    let png: string | undefined
-    if (graphics === 'file') png = await pngOf($, file, `${cache}/${id}.png`)
-    if (graphics === 'bytes') {
-      const view = await viewOf($, file, `${cache}/${id}.view.png`)
-      if (view) {
-        views.set(id, view)
-        png = `${cache}/${id}.view.png`
-      }
-    }
-    const { size } = await $.fs.stat(file)
-    if (sessionId === loadingIn) thumbs.set(id, pixels)
-    const format = file.slice(file.lastIndexOf('.') + 1)
-    picture = { file, format, bytes: size, width: pixels.width, height: pixels.height, ...(png && { png }) }
+    const location = await sessionFolder($,token)
+    if (!location) return
+    const cache = `${location}/prompt-studio`
+    // 不复用旧预览文件。如果目录存在但不是当前会话的直属真实目录，不写入。
+    if (await $.fs.exists(cache) && !await childDirectory($,token,'prompt-studio')) throw new Error(UNSAFE_IMAGE)
+    if (!await inSession($,token)) return
+    await makeFolder($,cache)
+    const dir = await childDirectory($,token,'prompt-studio')
+    if (!dir || !await inSession($,token)) return
+    const raster = `${id}-${crypto.randomUUID()}.bmp`
+    const pixels = await decode($,file.path,dir,raster)
+    if (!await inSession($,token)) return
+    const png = graphics === 'none' ? undefined : await normalizedPng($,raster,token)
+    const view = png && graphics === 'bytes' ? (await $.fs.read(png,{as:'bytes'})).base64 : undefined
+    if (!await inSession($,token)) return
+    if (view) views.set(id,view)
+    thumbs.set(id,pixels)
+    picture = { format:file.format, bytes:file.size, width:pixels.width, height:pixels.height, raster, ...(png && {png}) }
   } catch (error) {
-    if (sessionId === loadingIn) failed.add(id)
-    picture = { error: error instanceof Error ? error.message : String(error) }
+    if (!await inSession($,token)) return
+    failed.add(id)
+    picture = { error:error instanceof Error ? error.message : String(error) }
   } finally {
-    loading.delete(id)
+    if (loading.get(id) === token) loading.delete(id)
   }
-  if (sessionId !== loadingIn) return
-  // Read in the background: a module unloaded meanwhile has no state to write to.
-  await update($, pictures, all => ({ ...all, [id]: picture })).catch(() => undefined)
+  await update($,pictures,all => live(token) ? {...all,[id]:picture} : all).catch(() => undefined)
+  if (!live(token) || 'error' in picture) return
+  const target = await read($,shown).catch(() => null)
+  if (live(token) && target?.id === id && target.edge === 'window') void openWindow($,id).catch(() => undefined)
 }
 
-async function fileFor ($: Engine, id: number) {
-  const picture = (await read($, pictures))[id]
-  return picture && !('error' in picture) ? picture.file : await fileOf($, id)
+async function previewFile ($: Engine, id: number, token: number) {
+  const picture = (await read($,pictures))[id]
+  if (!live(token) || !thumbs.has(id) || !picture || 'error' in picture || !picture.raster) return
+  return normalizedPng($,picture.raster,token)
 }
 
-/** Opens image `id` in the system's viewer: Preview on macOS, the desktop's own elsewhere. */
+/** 显式打开只交给特定图像查看器，从不使用文件关联或原附件路径。 */
 export async function openImage ($: Engine, id: number) {
-  const file = await fileFor($, id)
-  if (!file) { $.ui.toast('Image unavailable in this session'); return }
+  const token = await renderedSession($)
+  if (token === undefined) return
   if (remote) { $.ui.toast('Cannot open a desktop viewer over SSH'); return }
-  const system = await platformOf($)
-  // On Windows, and under WSL, the file is handed to its app by the shell: `explorer <file>` would
-  // leave a new Explorer process behind (`/factory,…`, ~170 MB) on every click. Under WSL the path
-  // crosses over in its Windows form.
-  if (system === 'windows' || (await wslOf($))) {
-    const { argv, env } = await crossing($, { argv: powershell(OPEN_FILE), env: { IMAGE_PREVIEW_FILE: system === 'windows' ? file.replaceAll('/', '\\') : file } })
-    const result = await $.process.run(argv, env && { env })
-    if (result.exitCode !== 0) $.ui.toast('Could not open the image viewer')
+  const file = await previewFile($,id,token).catch(() => undefined)
+  if (!file) { if (live(token)) $.ui.toast('No verified preview for this image'); return }
+  const system = await windowSystem($)
+  if (!await inSession($,token)) return
+  if (system === 'macos') {
+    const result = await $.process.run(['open','-a','Preview',file])
+    if (result.exitCode !== 0 && live(token)) $.ui.toast('Could not open the image viewer')
     return
   }
-  const argv = system === 'macos' ? ['open', '-a', 'Preview', file] : ['xdg-open', file]
-  const result = await $.process.run(argv)
-  if (result.exitCode !== 0) $.ui.toast('Could not open the image viewer')
+  const command = await viewerCommand($,system,file,true)
+  if (!await inSession($,token)) return
+  if (!command) { $.ui.toast('Desktop viewer unavailable · use the Studio pane'); return }
+  viewer?.close()
+  void showViewer($,command,token).catch(() => {
+    if (live(token)) $.ui.toast('Could not open the image viewer')
+  })
+}
+
+async function showViewer ($: Engine, command: Command, token: number) {
+  const stream = $.process.spawn(command)
+  const active = {close: () => { void stream.return({code:null,signal:null}).catch(() => undefined) }}
+  viewer = active
+  let shown = false
+  let output = ''
+  try {
+    for await (const {text} of stream) {
+      if (viewer !== active || !live(token)) break
+      if (!shown && output.length < 512) output += text
+      if (/^shown$/m.test(output)) shown = true
+    }
+    if (viewer === active && !shown && live(token)) $.ui.toast('Could not open the image viewer')
+  } finally {
+    if (viewer === active) viewer = undefined
+  }
 }
 
 /** The system whose program shows a card in a window of its own here, if any can. */
@@ -348,20 +478,20 @@ async function windowSystem ($: Engine): Promise<Platform | undefined> {
 }
 
 /** The program that shows image `id` in a window of its own here, and what it is told. */
-async function windowCommand ($: Engine, id: number): Promise<Command | undefined> {
-  const file = await fileFor($, id)
-  if (!file) return undefined
-  const env = { IMAGE_PREVIEW_FILE: file, IMAGE_PREVIEW_SIZE: String(WINDOW_SIZE), IMAGE_PREVIEW_LIFE: String(WINDOW_LIFE) }
-  if (windowing === 'macos') return { argv: ['osascript', '-l', 'JavaScript', '-e', MACOS], env }
-  if (windowing === 'windows') return crossing($, { argv: powershell(WINDOWS), env })
-  // Tk reads a PNG: the picture shrunk to one, once.
-  const cache = `${await sessionFolder($)}/prompt-studio`
-  const out = `${cache}/${id}.window.png`
-  if (!(await $.fs.exists(out))) {
-    await makeFolder($, cache)
-    if (!(await convert($, name => shrink(name, file, out, 'png', `${WINDOW_SIZE}>`)))) return undefined
+async function windowCommand ($: Engine, id: number, token: number): Promise<Command | undefined> {
+  const file = await previewFile($,id,token).catch(() => undefined)
+  if (!file) return
+  return viewerCommand($,windowing,file,false)
+}
+
+async function viewerCommand ($: Engine, system: Platform | undefined, file: string, explicit: boolean): Promise<Command | undefined> {
+  const env = { IMAGE_PREVIEW_FILE:file, IMAGE_PREVIEW_SIZE:String(WINDOW_SIZE), IMAGE_PREVIEW_LIFE:String(WINDOW_LIFE), ...(explicit && {IMAGE_PREVIEW_INTERACTIVE:'1'}) }
+  if (system === 'macos') return { argv:['osascript','-l','JavaScript','-e',MACOS], env }
+  if (system === 'windows') {
+    if (explicit && await platformOf($) === 'windows') env.IMAGE_PREVIEW_FILE = file.replaceAll('/','\\')
+    return crossing($,{ argv:powershell(WINDOWS), env })
   }
-  return { argv: ['python3', '-c', LINUX], env: { ...env, IMAGE_PREVIEW_FILE: out } }
+  if (system === 'linux') return { argv:['python3','-c',LINUX], env }
 }
 
 /**
@@ -370,14 +500,15 @@ async function windowCommand ($: Engine, id: number): Promise<Command | undefine
  * ends without having shown a window says the system shows none: the card goes back to the terminal.
  */
 async function openWindow ($: Engine, id: number) {
-  if (window?.id === id && window.isOpen) return
+  const token = generation
+  if (!live(token) || window?.id === id && window.isOpen) return
   closeWindow()
   const opening = { id, isOpen: true }
   window = opening
-  const command = await windowCommand($, id)
+  const command = await windowCommand($,id,token)
   let isShown = false
   let said = ''
-  if (command && opening.isOpen) {
+  if (command && opening.isOpen && await inSession($,token) && opening.isOpen) {
     try {
       for await (const { text } of $.process.spawn(command)) {
         if (said.length < 2000) said += text
@@ -389,7 +520,7 @@ async function openWindow ($: Engine, id: number) {
     }
   }
   if (window === opening) window = undefined
-  if (isShown || !opening.isOpen) return
+  if (!live(token) || !command || isShown || !opening.isOpen) return
   $.ui.log(`prompt-studio: no window (${said.replace(/\.\n/g, '').trim().slice(0, 300) || 'the program could not start'}); the terminal draws the cards`, { to: 'debug' })
   windowing = undefined
   await change($, now => (now?.edge === 'window' ? placeFor(now.id, now.target) : now))
@@ -447,9 +578,19 @@ function card ({ Box, Image, Raster, Text }: Ui, all: Record<string, Picture>, i
   )
 }
 
+export async function openableImages ($: Engine) {
+  const token = await renderedSession($)
+  if (token === undefined || remote) return
+  const all = await read($,pictures)
+  if (live(token)) return new Set(Object.entries(all).flatMap(([id,p]) => !('error' in p) && p.raster && thumbs.has(Number(id)) ? [Number(id)] : []))
+}
+
 // 不依赖对话行承载浮窗。附件面板总用像素栅格，不要求终端支持图片协议。
 export async function inspectImage ($: Engine, ui: Ui, id: number, width: number, height: number) {
+  const token = await renderedSession($)
+  if (token === undefined) return
   const data = await read($, pictures)
+  if (!live(token)) return
   return card(ui, data, id, { columns: Math.max(4,Math.min(96,width)), rows: Math.max(4,Math.min(22,height)) }, true)
 }
 
@@ -464,17 +605,25 @@ let changing = Promise.resolve()
  * order. The row the card leaves and the one it joins draw again.
  */
 function change ($: Engine, next: (now: Shown | null) => Shown | null) {
+  const token = generation
   const run = changing.then(async () => {
+    if (!live(token)) return
     const last = await read($, shown)
+    if (!live(token)) return
     const to = next(last)
     movesShown = moves
     hasShown = to !== null
     if (sameShown(last, to)) return
-    await update($, shown, () => to)
-    if (last?.host && last.host !== to?.host) await update($, memberOf(hosting, { requestId: last.host }), () => false)
-    if (to?.host && to.host !== last?.host) await update($, memberOf(hosting, { requestId: to.host }), () => true)
-    if (to?.edge === 'window') void openWindow($, to.id)
-    else closeWindow()
+    await update($, shown, current => live(token) ? to : current)
+    if (!live(token)) return
+    if (last?.host && last.host !== to?.host) await update($, memberOf(hosting, { requestId: last.host }), current => live(token) ? false : current)
+    if (!live(token)) return
+    if (to?.host && to.host !== last?.host) await update($, memberOf(hosting, { requestId: to.host }), current => live(token) ? true : current)
+    if (!live(token)) return
+    if (to?.edge === 'window') {
+      if (window?.id !== to.id) closeWindow()
+      if (thumbs.has(to.id)) void openWindow($,to.id).catch(() => undefined)
+    } else closeWindow()
   })
   changing = run.catch(() => undefined)
   return run
@@ -485,13 +634,16 @@ const closeChipCard = (now: Shown | null) => (now && !isFromPrompt(now) ? null :
 
 // 共用原来的图片浮窗、对话区卡片及其关闭逻辑。混合标签的点击另由原生按钮处理。
 export async function hoverImage ($: Engine, id?: number) {
+  if (await follow($) === undefined) return
   await change($, id === undefined ? closeChipCard : () => placeFor(id,`gallery/chip:${id}`))
 }
 
 // 空对话且没有桌面浮窗时，BesidePrompt 不接受 Raster，用同一份像素绘制小图。
 export async function smallImage ($: Engine, {Box,Text}: Ui, id:number, width:number, height:number) {
-  if (await read($,shown)) return
+  const token = await renderedSession($)
+  if (token === undefined || await read($,shown)) return
   const picture = (await read($,pictures))[id]
+  if (!live(token)) return
   const pixels = thumbs.get(id)
   if (picture && 'error' in picture) return <Text dimColor wrap="truncate-end">{picture.error}</Text>
   if (!pixels || !picture) return <Text dimColor>Loading image…</Text>
@@ -522,17 +674,20 @@ const placeFor = (id: number, target: string) => placeOf(id, target, /\/chip:/.t
  * no picture at all steps down, till it draws one. Asked once a session, one card at a time.
  */
 async function check ($: Engine, requestId: string, id: number) {
-  if (isDrawing || isChecking || graphics === 'none') return
+  const token = generation
+  if (!live(token) || isDrawing || isChecking || graphics === 'none') return
   isChecking = true
   try {
     for (let tries = 0; tries < CHECK_TRIES; tries++) {
       // The card is there once its drawing is.
       await $.clock.sleep(CHECK_MS)
       const [now, all] = await Promise.all([read($, shown), read($, pictures)])
+      if (!await inSession($,token)) return
       const picture = all[id]
       const source = now?.id === id && now.edge !== 'window' && picture && !('error' in picture) ? sourceOf(picture, id) : undefined
       if (!source) return
       const { deny } = await $.ui.blit({ requestId, key: `image-${id}`, source })
+      if (!live(token)) return
       if (deny === undefined) {
         isDrawing = true
         return
@@ -540,11 +695,11 @@ async function check ($: Engine, requestId: string, id: number) {
       // Not drawn yet, or the terminal not yet asked whether it reads files: asked again.
       if (!/\balt\b/.test(deny)) continue
       $.ui.log(`prompt-studio: the terminal does not draw the ${'file' in source ? 'file' : 'bytes'} (${deny.slice(0, 300)})`, { to: 'debug' })
-      await stepDown($)
+      await stepDown($,token)
       tries = 0
     }
   } finally {
-    isChecking = false
+    if (live(token)) isChecking = false
   }
 }
 
@@ -552,19 +707,17 @@ async function check ($: Engine, requestId: string, id: number) {
  * One step down from what the terminal does not draw: from the PNG's name to its bytes, which a
  * terminal that cannot read the file still draws; from the bytes to a window of its own, or cells.
  */
-async function stepDown ($: Engine) {
+async function stepDown ($: Engine, token: number) {
+  if (!live(token)) return
   if (graphics === 'file') {
     graphics = 'bytes'
-    const cache = `${await sessionFolder($)}/prompt-studio`
-    const sent: Record<string, Picture> = {}
-    for (const [key, picture] of Object.entries(await read($, pictures))) {
-      if ('error' in picture) continue
-      const out = `${cache}/${key}.view.png`
-      const view = await viewOf($, picture.file, out).catch(() => undefined)
-      if (view) views.set(Number(key), view)
-      sent[key] = view ? { ...picture, png: out } : picture
+    for (const [key,picture] of Object.entries(await read($,pictures))) {
+      if (!live(token)) return
+      if ('error' in picture || !picture.png) continue
+      const data = await $.fs.read(picture.png,{as:'bytes'}).catch(() => undefined)
+      if (live(token) && data) views.set(Number(key),data.base64)
     }
-    await update($, pictures, all => ({ ...all, ...sent }))
+    if (live(token)) $.ui.invalidate('ui.render')
     return
   }
   graphics = 'none'
@@ -680,7 +833,9 @@ async function settle ($: Engine) {
 
 /** A transcript row, drawn with the open card where it holds it: out of the flow, so it moves nothing. */
 async function float ($: Engine, e: Row, drawn: RenderElement, overlays: RenderElement[] = []) {
+  const token = generation
   const now = (await read($, memberOf(hosting, e))) ? await read($, shown) : null
+  if (!live(token)) return drawn
   const onScreen = e.props.onScreen
   const isHost = now !== null && now.host === e.requestId && !!onScreen
   if (!isHost && overlays.length === 0) return drawn
@@ -692,9 +847,11 @@ async function float ($: Engine, e: Row, drawn: RenderElement, overlays: RenderE
     // On the last row of this one that shows (the rest are past the screen's edge), or ending on
     // its first, the blank row above a message.
     const bottom = now.edge === 'last' ? onScreen.of - 1 - onScreen.last : onScreen.of - 1
+    const all = await read($, pictures)
+    if (!live(token)) return drawn
     floating = (
       <Box key={`float-${now.id}`} position="absolute" bottom={bottom} left={0}>
-        {card(ui, await read($, pictures), now.id, bounds)}
+        {card(ui, all, now.id, bounds)}
       </Box>
     )
     void check($, e.requestId, now.id).catch(() => undefined)
@@ -709,23 +866,27 @@ async function float ($: Engine, e: Row, drawn: RenderElement, overlays: RenderE
 }
 
 /** Keeps the band's list of the draft's images in step with the prompt box. */
-async function track ($: Engine, text: string) {
-  await follow($)
+async function track ($: Engine, text: string, bound?:number) {
+  const token = bound ?? await follow($)
+  if (token === undefined || !await inSession($,token)) return
   const ids = idsIn(text)
   if (!sameIds(ids, draftIds)) {
     draftIds = ids
-    await update($, draft, () => ids)
-    if (hasShown) await change($, closeChipCard)
+    await update($, draft, current => live(token) ? ids : current)
+    if (live(token) && hasShown) await change($, closeChipCard)
   }
-  for (const id of ids) void load($, id)
+  if (live(token)) for (const id of ids) void load($, id)
 }
 
 export async function trackEdit ($: Engine, text: string) {
-  if (hasShown) await change($, closeChipCard)
-  await track($, text)
+  const token = await renderedSession($)
+  if (token === undefined) return
+  if (hasShown) await change($,closeChipCard)
+  await track($,text,token)
 }
 
 export async function startImages ($: Engine, interactive: boolean, options: Parameters<Register>[1]) {
+    const before = generation
     const [program, term, kittyWindow, forceImages, sshConnection, sshTty] = await Promise.all([
       $.env.get('TERM_PROGRAM'),
       $.env.get('TERM'),
@@ -734,6 +895,7 @@ export async function startImages ($: Engine, interactive: boolean, options: Par
       $.env.get('SSH_CONNECTION'),
       $.env.get('SSH_TTY')
     ])
+    if (before !== generation) return {text:'',cursor:0}
     const isNative = program === 'ghostty' || term === 'xterm-ghostty' || term === 'xterm-kitty' || kittyWindow !== undefined
     const isForced = /^(1|true|yes|on)$/i.test(forceImages ?? '')
     graphics = isNative ? 'file' : isForced ? 'bytes' : 'none'
@@ -742,22 +904,25 @@ export async function startImages ($: Engine, interactive: boolean, options: Par
     // the pointer, on the desktop the session runs on: not over SSH, where that is another machine's.
     remote = sshConnection !== undefined || sshTty !== undefined
     canWindow = options.window !== false && interactive && !remote
-    windowing = canWindow ? await windowSystem($) : undefined
+    const windowOn = canWindow ? await windowSystem($) : undefined
+    if (before !== generation) return {text:'',cursor:0}
+    windowing = windowOn
     // A reload starts with an empty cache: read again what is in the box.
-    await follow($)
-    const [initialDraft, initialShown, box] = await Promise.all([read($, draft), read($, shown), $.prompt.read()])
-    draftIds = initialDraft
-    hasShown = initialShown !== null
-    await track($, box.text)
+    const token = await follow($)
+    const box = await $.prompt.read()
+    if (token !== undefined) await track($,box.text,token)
     return box
 }
 
-export function endImages () { closeWindow() }
+export function endImages (id?: string) { endedId = id; invalidateImages() }
 export async function sentImages ($: Engine, text: string) {
+    const token = await follow($)
+    if (token === undefined) return
     draftIds = []
-    await update($, draft, () => [])
+    await update($, draft, current => live(token) ? [] : current)
+    if (!live(token)) return
     await change($, () => null)
-    for (const id of idsIn(text)) void load($, id)
+    if (live(token)) for (const id of idsIn(text)) void load($, id)
 }
 export async function syncImages ($: Engine, text: string) {
   await track($,text)
@@ -771,9 +936,11 @@ export function imageHooks (on: Parameters<Register>[0]) {
   // A chip says when the pointer comes onto it (or moves on it) and when it leaves: its card opens
   // and closes. Clicked, it opens the image in the system's viewer.
   on('ui.message', async ($, e, next) => {
+    const received = generation
     const result = await next(e)
+    if (received !== generation) return result
     const chip = /^(chip|sent|token):(\d+)(?::\d+)?$/.exec(e.element)
-    if (!chip) return result
+    if (!chip || await renderedSession($) === undefined || received !== generation) return result
     const target = `${e.requestId}/${e.element}`
     const data = e.data as { isOver?: unknown; isClicked?: unknown } | null
     // Clicked, the image opens in its viewer, over which a card left open would stand.
@@ -793,13 +960,17 @@ export function imageHooks (on: Parameters<Register>[0]) {
   // the pointer on it opens the card.
   on('ui.render', { component: ['UserMessage', 'AssistantMessage', 'ToolUse', 'ToolResult', 'ToolGroup', 'CommandOutput', 'TurnDuration', 'InfoNotice'] }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.viewport?.isFullscreen === false) return next(e)
+    const token = await renderedSession($)
+    if (token === undefined) return next(e)
     note(e)
     if (e.component !== 'UserMessage') return float($, e, await next(e))
     const ids = e.props.origin.kind === 'composer' ? idsIn(e.props.text) : []
     if (ids.length === 0) return float($, e, await next(e))
     const all = await read($, pictures)
+    if (!live(token)) return next(e)
     for (const id of ids) if (!all[id]) void load($, id)
     const drawn = await next(e)
+    if (!live(token)) return drawn
     // The engine lists the images it was sent, in the order pasted: each one stored, read or not.
     const listed = ids.filter(id => { const picture = all[id]; return picture && !('error' in picture && picture.error === NOT_STORED) })
     listed.sort((a, b) => a - b)

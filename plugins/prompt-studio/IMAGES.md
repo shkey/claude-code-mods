@@ -1,6 +1,6 @@
 # Image Preview in Prompt Studio
 
-A Claude Code mod: hover a pasted `[Image #1]` and the picture opens by the pointer, in a small window of its own or drawn in the terminal. Click it and the image opens in the system's viewer.
+A Claude Code mod: hover a pasted `[Image #1]` and the picture opens by the pointer, in a small window of its own or drawn in the terminal. Click it to open a verified preview copy in a desktop viewer.
 
 ```text
 [Image #1] hover to preview · click to open        ← hover: the picture opens by the pointer
@@ -8,7 +8,7 @@ A Claude Code mod: hover a pasted `[Image #1]` and the picture opens by the poin
 ❯ what is wrong in this screenshot? [Image #1]
 ```
 
-- **While you write**: hover `[Image #N]` for a preview, including in mixed drafts and while the gallery is open. With images alone, click to open the system viewer. With a mix of attachments or an active gallery, click the chip to preview in the pane. Use ‹ / › to switch between images and text, and Open for the system viewer. When a mixed draft has neither a window nor a transcript row for the card, Studio draws a small color thumbnail above the prompt instead.
+- **While you write**: hover `[Image #N]` for a preview, including in mixed drafts and while the gallery is open. With images alone, click to open the desktop viewer. With a mix of attachments or an active gallery, click the chip to preview in the pane. Use ‹ / › to switch between images and text, and Open for the desktop viewer. When a mixed draft has neither a window nor a transcript row for the card, Studio draws a small color thumbnail above the prompt instead.
 - **After you send it**: put the pointer on an `[Image #N]` in the first line of the prompt you sent, or on the `⎿ [Image #N]` rows Claude Code lists under it, and its preview opens. Click the `[Image #N]` in the prompt to open the image.
 
 The preview shows only while the pointer is on the `[Image #N]` that opened it. Typing, sending the prompt or a click closes it, and so does the transcript moving under a sent prompt's; moving the pointer on the `[Image #N]` again opens it again.
@@ -17,9 +17,9 @@ Hovering needs the mouse, so it needs Claude Code's fullscreen interface (`"tui"
 
 ## In a window, by the pointer
 
-Where the terminal cannot draw a picture itself (Warp, iTerm2, Terminal.app, VS Code), the preview is a small borderless window outside the terminal: above the pointer and to its right, under it or to its left where the screen has no room, never over the pointer. It never takes the focus or the pointer, so you keep typing and hovering in the terminal, and it stands over every window, full-screen ones too. It shows in about a third of a second.
+Where the terminal cannot draw a picture itself (Warp, iTerm2, Terminal.app, VS Code), the preview is a small borderless window outside the terminal: above the pointer and to its right, under it or to its left where the screen has no room, never over the pointer. It never takes the focus or the pointer, so you keep typing and hovering in the terminal, and it stands over every window, full-screen ones too.
 
-The picture shows as it is, sharp: a screenshot of text reads as it was. It is shrunk only to fit 800 points on its longest side and 70% of the screen, and never enlarged. Each system draws the window with what it has:
+The source is decoded to an 800-pixel preview raster, then fitted within 800 points and 70% of the screen for a hover window. Each system draws the window with what it has:
 
 | System | The window | Needs |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Turn it off with the **Preview in a window** option (`/config`) to keep the prev
 
 When Status Band is also installed, the draft image labels appear immediately above it. This fork keeps the upstream floating card when it fits above the prompt. When a draft has too little transcript space, the preview uses the upstream pointer window instead of adding rows to the status band. If the window is disabled or unavailable, click the chip to open the image.
 
-In Ghostty and kitty the terminal draws the picture itself, through the kitty graphics protocol, reading it from its file. The first card asks Claude Code whether the terminal drew it: one that cannot read the file (one in a sandbox with a `/tmp` of its own, as Ghostty installed as a Flatpak) is sent the picture's bytes instead, and one that draws no picture at all gets the window, or the cells. Elsewhere, without the window, it is drawn in colored block elements: each cell is sampled at eight by eight points, in linear light, and drawn with the half, eighth or quarter block (`▀ ▂ ▎ ▚ …`) that splits those points best, in their two colors, in any terminal with true color. Cells are coarse: a screenshot of text shows its layout, not text you can read.
+In Ghostty and kitty the terminal draws the picture itself, through the kitty graphics protocol, reading it from a verified PNG copy. The first card asks Claude Code whether the terminal drew it: one that cannot read the file (one in a sandbox with a `/tmp` of its own, as Ghostty installed as a Flatpak) is sent the picture's bytes instead, and one that draws no picture at all gets the window, or the cells. Elsewhere, without the window, it is drawn in colored block elements: each cell is sampled at eight by eight points, in linear light, and drawn with the half, eighth or quarter block (`▀ ▂ ▎ ▚ …`) that splits those points best, in their two colors, in any terminal with true color. Cells are coarse: a screenshot of text shows its layout, not text you can read.
 
 ```text
   12
@@ -48,19 +48,19 @@ In Ghostty and kitty the terminal draws the picture itself, through the kitty gr
 
 The card floats over the transcript and moves nothing: the transcript does not scroll, the prompt does not jump, and the `[Image #N]` that opened it stays uncovered. A card from the row above the prompt floats over the lowest rows of the transcript; when there is too little room, it uses the pointer window or leaves the band unchanged if the window is unavailable. One from a sent prompt opens above the prompt or under its list, wherever there are more rows; where neither has six, it does not open.
 
-Warp speaks the kitty graphics protocol, but not the Unicode placeholders Claude Code draws pictures with, so Warp cannot draw it in the terminal. `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` makes this mod send the picture to a terminal Claude Code does not know draws pictures; it only helps in one that supports those placeholders. It sends a PNG of up to 1024 pixels and 2 MB; a larger one is drawn in cells.
+Warp speaks the kitty graphics protocol, but not the Unicode placeholders Claude Code draws pictures with, so Warp cannot draw it in the terminal. `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` makes this mod send the picture to a terminal Claude Code does not know draws pictures; it only helps in one that supports those placeholders. It sends the bounded preview as PNG bytes, at most 2 MiB; if no verified PNG is available it uses cells.
 
 ## Limits
 
 - The text inside the prompt box can only be colored by a mod, not hovered, so while you write the pointer target is the row above it, not the `[Image #N]` in the box itself.
 - In a sent prompt, the `[Image #N]` takes the pointer and the click in the prompt's first line only, before it would wrap: past that, the mod cannot tell where the line puts it. The `⎿ [Image #N]` rows show the preview but take no click, which Claude Code keeps for itself.
-- A window stays two minutes at most, even with the pointer still on its `[Image #N]`: move off and back on to open it again.
-- A click opens the image with `open -a Preview` on macOS, its app on Windows and under WSL (`Invoke-Item`, never a new Explorer, which would stay behind; under WSL through `powershell.exe`, the path crossing over in its Windows form), `xdg-open` elsewhere.
+- A hover window stays two minutes at most, even with the pointer still on its `[Image #N]`: move off and back on to open it again.
+- A click opens a verified PNG preview in Preview on macOS, a dedicated Windows Forms viewer on Windows and WSL, or a Tk window on Linux. It does not invoke the original attachment or a shell file association. If the viewer is unavailable, use the Studio pane.
 - On Linux the window needs X11 (or XWayland): under Wayland alone there is none, and the terminal draws the card. Under XWayland the window may not stand by the pointer when the terminal is a Wayland window.
-- On Windows the first window compiles a small helper into the temp folder, which takes a second. The Windows window and converter have been written and checked (the scripts parse, the commands are tested) and have been run on Windows from WSL.
+- Windows hover compiles its helper in memory; it does not load a shared temporary DLL. Windows and WSL command paths are covered by synthetic tests; this release is not a new Windows desktop acceptance run.
 - Under WSL (`WSL_DISTRO_NAME` is set) the session is Linux but the desktop is Windows', so the window, the converter and the viewer are Windows': a WSLg window could not tell where the pointer is over a Windows terminal.
 - Hovering needs the terminal to report mouse motion. A terminal multiplexer between Claude Code and the terminal must pass it on: in testing, herdr 0.9.1 did not, and no preview opened.
-- It reads the images Claude Code stores for the session, in its temp folder (`<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/…/images`; on Windows `<CLAUDE_CODE_TMPDIR or %TEMP%>\claude\…\images`), and keeps its shrunk copies in an `prompt-studio` folder beside them. Images from a session started before you installed the mod are found too; images from another session are not.
+- PNG, JPEG, GIF, WebP and BMP files are accepted when the format matches, the file is regular and non-linked, and it is under the active project's identifiable session directory. If the directory cannot be identified from the current project, Studio does not scan other projects. It keeps resized copies in the session's `prompt-studio` cache beside `images`. A session transition closes the plugin's windows and invalidates its pending loads and cached previews.
 - A session resumed with `--continue` draws its rows all at once, its prompts apart from the rest; the mod puts them back in order by turns. A turn with no `done` line (one interrupted) can put a card a few rows off.
 - It shrinks the picture with `sips` on macOS, ImageMagick (`magick` or `convert`) on Linux, and ImageMagick or PowerShell on Windows and under WSL (there `powershell.exe`, its variables passed through `WSLENV`). Without them, the card says it cannot read it.
 

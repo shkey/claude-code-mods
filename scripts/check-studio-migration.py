@@ -53,6 +53,7 @@ class Case:
         print(f"\n{mode=} {scope=} {enabled=} evidence={self.root}", flush=True)
         self.binary, self.scope, self.enabled = binary, scope, enabled
         self.new_plugin = new_plugin
+        self.new_version = load(new_plugin / ".claude-plugin/plugin.json")["version"] if new_plugin else "0.3.1"
         self.home, self.config, self.project, self.market, self.tmp = (
             self.root / name for name in ("home", "config", "project", "market", "tmp")
         )
@@ -241,7 +242,7 @@ class Case:
         problems = self.verify(self.snapshot("baseline"), OLD, "0.2.6")
         if problems:
             raise RuntimeError(f"invalid baseline: {'; '.join(problems)}")
-        self.fixture(NEW, "0.3.0")
+        self.fixture(NEW, self.new_version)
         self.cli("plugin", "validate", str(self.market))
         self.cli("plugin", "marketplace", "update", MARKET)
     def check_auto(self):
@@ -257,9 +258,9 @@ class Case:
             (f"new-ID update (exit {new_update.returncode})", after_new),
         )
         for label, snapshot in stages:
-            problems = self.verify(snapshot, NEW, "0.3.0")
+            problems = self.verify(snapshot, NEW, self.new_version)
             print(f"  {label}: {'; '.join(problems) if problems else 'PASS'}", flush=True)
-        return not self.verify(after_new, NEW, "0.3.0")
+        return not self.verify(after_new, NEW, self.new_version)
 
     def check_manual(self, install_disabled):
         state = self.disk_state()
@@ -287,9 +288,9 @@ class Case:
         if OLD_ID in state["installed"].get("plugins", {}):
             self.cli("plugin", "uninstall", OLD_ID, *scope)
         final = self.snapshot("manual-final")
-        problems = self.verify(final, NEW, "0.3.0")
+        problems = self.verify(final, NEW, self.new_version)
         expected = self.market / NEW
-        installed = self.config / "plugins/cache" / MARKET / NEW / "0.3.0"
+        installed = self.config / "plugins/cache" / MARKET / NEW / self.new_version
         source_files, installed_files = runtime_files(expected), runtime_files(installed)
         missing = sorted(map(str, source_files.keys() - installed_files.keys()))
         extra = sorted(map(str, installed_files.keys() - source_files.keys()))
@@ -311,7 +312,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--claude", default=shutil.which("claude"))
     parser.add_argument("--mode", choices=("both", "auto", "manual"), default="both")
-    parser.add_argument("--new-plugin", type=Path, help="read-only source directory for prompt-studio 0.3.0")
+    parser.add_argument("--new-plugin", type=Path, help="read-only source directory for the target Prompt Studio version")
     parser.add_argument("--install-disabled", action="store_true",
                         help="also test explicit install followed by disable; install briefly enables the new ID")
     args = parser.parse_args()

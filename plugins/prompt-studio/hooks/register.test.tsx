@@ -4,9 +4,11 @@ import type { Engine } from 'claude-code/testing'
 import type { ImageSource, On, RenderElement } from 'claude-code'
 
 import { fit, parseBmp, toCells } from './pixels'
-import { OPEN_FILE, powershell } from './window'
+import { WINDOWS, powershell } from './window'
 
 const FOLDER = '/tmp/claude-501/-project-app/s-1'
+const cacheMatch = (id: number, ext = 'png', folder = FOLDER) =>
+  expect.stringMatching(new RegExp(`${folder.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}/prompt-studio/${id}-[a-f0-9-]+\\.${ext}$`))
 const RED = 0xff0000
 const BLUE = 0x0000ff
 // What sips writes for the terminal to draw: a PNG, one red pixel.
@@ -46,9 +48,10 @@ const posix = (path: string) => path.replace(/^[A-Za-z]:(?=[\\/])/, '').replaceA
  */
 function world (
   on: On,
-  { files = { '1.png': 300 * 1024 }, draft = '', env = {}, window = 'shown', system = 'Darwin', temp = '/tmp/claude-501', missing = [], deny = () => undefined }: { files?: Record<string, number>; draft?: string; env?: Record<string, string>; window?: 'shown' | 'error'; system?: string; temp?: string; missing?: string[]; deny?: (source: ImageSource) => string | undefined } = {}
+  { files = { '1.png': 300 * 1024 }, draft = '', env = {}, window = 'shown', system = 'Darwin', temp = '/tmp/claude-501', missing = [], linked = [], alternate, slowFirst = false, deny = () => undefined }: { files?: Record<string, number>; draft?: string; env?: Record<string, string>; window?: 'shown' | 'error'; system?: string; temp?: string; missing?: string[]; linked?: string[]; alternate?: Record<string, number>; slowFirst?: boolean; deny?: (source: ImageSource) => string | undefined } = {}
 ) {
   const folder = `${temp}/-project-app/s-1`
+  const other = `${temp}/-project-app/s-2`
   const box = { text: draft }
   const session = { id: 's-1' }
   const clock = mock.clock(on, { now: 0 })
@@ -56,6 +59,7 @@ function world (
   const runs: string[][] = []
   // The variables each run was given, in the order of `runs`.
   const runEnvs: Record<string, string>[] = []
+  const written = new Set<string>()
   // What `wslpath -w` prints for a path of the WSL distro.
   const windowsPath = (path: string) => `\\\\wsl.localhost\\Ubuntu${path.replaceAll('/', '\\')}`
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -64,20 +68,33 @@ function world (
   on('session.root', () => ({ value: '/project/app' }))
   on('session.cwd', () => ({ value: '/project/app' }))
   on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     runs.push([...e.argv])
     runEnvs.push({ ...e.init?.env })
+    if (slowFirst && e.argv.includes(`${folder}/images/1.png`)) await clock.sleep(700)
+    if (!missing.includes(e.argv[0]!)) {
+      const out = e.init?.env?.IMAGE_PREVIEW_OUT ?? e.argv.at(-1)?.replace(/^(?:BMP3|PNG):/,'')
+      if (out?.includes('/prompt-studio/') && /\.(?:bmp|png)$/.test(out)) written.add(posix(out))
+    }
     const stdout = e.argv[0] === 'id' ? '501\n' : e.argv[0] === 'uname' ? `${system}\n` : e.argv[0] === 'wslpath' ? `${windowsPath(e.argv[2]!)}\n` : ''
     return { value: { exitCode: missing.includes(e.argv[0]!) ? 127 : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('fs.exists', ($, e) => ({ value: posix(e.path) === `${temp}/-project-app/${session.id}/images` && session.id === 's-1' }))
-  on('fs.list', ($, e) => ({
-    value: posix(e.path) === `${folder}/images`
-      ? Object.entries(files).map(([name, size]) => ({ name, kind: 'file' as const, size, mtimeMs: 0, isLink: false }))
-      : []
-  }))
-  on('fs.stat', ($, e) => ({ value: { kind: 'file' as const, size: files[posix(e.path).split('/').pop()!] ?? 0, mtimeMs: 0, isLink: false } }))
-  on('fs.read', ($, e) => ({ value: { base64: posix(e.path).endsWith('.png') ? PNG : bmp([[RED, RED], [BLUE, BLUE]]).toBase64() } }))
+  on('fs.exists', ($, e) => ({ value: posix(e.path) === `${folder}/images` || (!!alternate && posix(e.path) === `${other}/images`) || written.has(posix(e.path)) }))
+  on('fs.list', ($, e) => {
+    const path = posix(e.path)
+    const listed = path === `${folder}/images` ? files : path === `${other}/images` ? alternate : undefined
+    return {value:Object.entries(listed ?? {}).map(([name,size]) => ({name,kind:'file' as const,size,mtimeMs:0,isLink:linked.includes(name)}))}
+  })
+  on('fs.stat', ($, e) => {
+    const path = posix(e.path)
+    const name = path.split('/').pop()!
+    const originals = path.startsWith(`${other}/images/`) ? alternate : files
+    const size = (path.includes('/images/') ? originals?.[name] : undefined) ?? (written.has(path) ? 69 : 0)
+    const dir = [temp,`${temp}/-project-app`,folder,`${folder}/images`,`${folder}/prompt-studio`,...(alternate ? [other,`${other}/images`,`${other}/prompt-studio`] : [])].includes(path)
+    return {value:{kind:dir ? 'dir' : size ? 'file' : 'other',size,mtimeMs:0,isLink:linked.includes(name),realPath:path}}
+  })
+  on('fs.read', ($, e) => ({ value: { base64: posix(e.path).endsWith('.png') ? PNG : posix(e.path).endsWith('.jpg')
+    ? Uint8Array.of(255,216,255).toBase64() : bmp([[RED, RED], [BLUE, BLUE]]).toBase64() } }))
   on('prompt.submit', ($, e) => ({ text: e.text }))
   // A window's program: it says `shown` (or an error), then `.` every tenth of a second till it is ended.
   const windows: { argv: string[]; env: Record<string, string>; isEnded: boolean }[] = []
@@ -224,7 +241,7 @@ test('a pasted image gets a chip above the prompt, its card shown while the poin
   await point(ui, 'chip:1')
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Raster', props: { columns: 2, rows: 1 } })
   expect(await host.find({ type: 'Text', text: /\[Image #1\] PNG · 300 KB/ })).toBeDefined()
-  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'bmp', '-Z', '800', `${FOLDER}/images/1.png`, '--out', `${FOLDER}/prompt-studio/1.bmp`])
+  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'bmp', '-Z', '800', `${FOLDER}/images/1.png`, '--out', cacheMatch(1,'bmp')])
 
   await point(ui, 'chip:1', 'leave')
   expect(await host.find({ key: 'image-1' })).toBeUndefined()
@@ -432,7 +449,7 @@ test('an empty transcript on a graphics terminal uses a window without growing t
   await w.clock.advance(100)
 
   expect(await ui.find({ key: 'image-1' })).toBeUndefined()
-  expect(w.windows.map(window => window.env.IMAGE_PREVIEW_FILE)).toEqual([`${FOLDER}/images/1.png`])
+  expect(w.windows.map(window => window.env.IMAGE_PREVIEW_FILE)).toEqual([cacheMatch(1)])
   await point(ui, 'chip:1', 'leave')
   await w.clock.advance(100)
   expect(w.windows[0]!.isEnded).toBe(true)
@@ -459,7 +476,7 @@ test('told the terminal draws pictures, the card sends it the picture as PNG byt
   const ui = await band($)
   await point(ui, 'chip:1')
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { png: PNG } } })
-  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'png', '-Z', '1024', `${FOLDER}/images/1.png`, '--out', `${FOLDER}/prompt-studio/1.view.png`])
+  expect(w.runs).toContainEqual(['sips', '-s', 'format', 'png', '-Z', '1024', cacheMatch(1,'bmp'), '--out', cacheMatch(1)])
 })
 
 // What the engine says of an Image whose terminal cannot read the file, or draws no picture at all.
@@ -473,9 +490,9 @@ test('in Ghostty the card has the terminal read the picture\'s file, and asks it
   const host = await reply($, 'a-host', { first: 0, last: 19, of: 20 })
   const ui = await band($)
   await point(ui, 'chip:1')
-  expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { file: `${FOLDER}/images/1.png`, format: 'png' } } })
+  expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { file: cacheMatch(1), format: 'png' } } })
   await w.clock.advance(100)
-  expect(w.blits).toEqual([{ file: `${FOLDER}/images/1.png`, format: 'png' }])
+  expect(w.blits).toEqual([{ file: cacheMatch(1), format: 'png' }])
 
   await point(ui, 'chip:1', 'leave')
   await point(ui, 'chip:1')
@@ -491,10 +508,10 @@ test('a terminal that cannot read the picture\'s file (Ghostty in a Flatpak) is 
   const ui = await band($)
   await point(ui, 'chip:1')
   await w.clock.advance(100)
-  expect(w.runs).toContainEqual(['magick', `${FOLDER}/images/1.png`, '-resize', '1024x1024>', `PNG:${FOLDER}/prompt-studio/1.view.png`])
+  expect(w.runs).toContainEqual(['magick', cacheMatch(1,'bmp'), '-resize', '1024x1024>', cacheMatch(1)])
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { png: PNG } } })
   await w.clock.advance(100)
-  expect(w.blits).toEqual([{ file: `${FOLDER}/images/1.png`, format: 'png' }, { png: PNG }])
+  expect(w.blits).toEqual([{ file: cacheMatch(1), format: 'png' }, { png: PNG }])
 })
 
 test('a terminal that draws no picture it is sent has the card open in a window of its own', async ($, on) => {
@@ -507,7 +524,7 @@ test('a terminal that draws no picture it is sent has the card open in a window 
   await w.clock.advance(300)
   expect(w.blits.map(source => Object.keys(source)[0])).toEqual(['file', 'png'])
   expect(w.windows).toHaveLength(1)
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/prompt-studio/1.window.png`)
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1))
   expect(await host.find({ key: 'image-1' })).toBeUndefined()
 })
 
@@ -558,6 +575,58 @@ test('rows a resumed session draws all at once, its prompts apart, are put back 
   expect(await after.find({ key: 'float-1' })).toBeUndefined()
 })
 
+test('恢复另一会话后，同号图片不会显示上一会话的像素', cells, async ($, on) => {
+  const w = world(on, { draft: '[Image #1]' })
+  on('session.end', (_,e) => ({sessionId:e.sessionId}))
+  on('ui.open', () => ({value:{isPlaced:true}}))
+  await running($,w.clock)
+  await $.session.end({reason:'resume',sessionId:'s-1',resume:{id:'s-1'}})
+  // 引擎测试不能合成成功的 session.load；由测试夹具提供新宿主 ID。
+  w.session.id = 's-2'
+  w.box.text = '[Image #1]'
+  await $.command.run({command:'studio',args:'',origin:{kind:'composer'},presentation:{isFullscreen:true,columns:80}})
+  const pane = await $.ui.mount({plugin:'prompt-studio',surface:'terminal',component:'Pane',requestId:'prompt-studio',
+    props:{title:'Prompt Studio',isFocused:true,placement:'full',bodyColumns:78,scroll:{offset:0,bodyRows:24},view:{}}})
+  expect(await pane.find({key:'image-1'})).toBeUndefined()
+})
+
+test('清屏后轮询加载新会话同号图片，旧转换晚到也不能替换它', cells, async ($, on) => {
+  const w = world(on, { draft:'[Image #1]', alternate:{'1.png':84}, slowFirst:true })
+  on('session.end', (_,e) => ({sessionId:e.sessionId}))
+  on('ui.open', () => ({value:{isPlaced:true}}))
+  await startSession($)
+  await w.clock.settle()
+  expect(w.runs.some(argv => argv.includes(`${FOLDER}/images/1.png`))).toBe(true)
+  await $.session.end({reason:'clear',sessionId:'s-1',resume:{id:'s-1'}})
+  w.session.id = 's-2'
+  // 新草稿只通过宿主读取暴露，模拟不经 prompt.edit 的原生图片粘贴。
+  await w.clock.advance(1500)
+  await $.command.run({command:'studio',args:'',origin:{kind:'composer'},presentation:{isFullscreen:true,columns:80}})
+  const pane = await $.ui.mount({plugin:'prompt-studio',surface:'terminal',component:'Pane',requestId:'prompt-studio',
+    props:{title:'Prompt Studio',isFocused:true,placement:'full',bodyColumns:78,scroll:{offset:0,bodyRows:24},view:{}}})
+  expect(await pane.find({type:'Text',text:/Image #1.*84 B/})).toBeDefined()
+  expect(await pane.find({type:'Text',text:/300 KB/})).toBeUndefined()
+  await pane.press({key:'open-0'})
+  expect(w.runs).toContainEqual(['open','-a','Preview',cacheMatch(1,'png',FOLDER.replace(/s-1$/,'s-2'))])
+})
+
+for (const {name,files,linked,missing} of [
+  {name:'非图片格式',files:{'1.txt':2048}},
+  {name:'符号链接',files:{'1.png':2048},linked:['1.png']},
+  {name:'解码失败',files:{'1.png':2048},missing:['sips','magick','convert']}
+]) {
+  test(`${name}不会交给桌面查看器`, cells, async ($, on) => {
+    const w = world(on,{files,linked,missing,draft:'[Image #1]'})
+    await running($,w.clock)
+    const ui = await band($)
+    await ui.pointer({type:'down',x:2,y:0,button:'left',in:'chip:1'})
+    await ui.pointer({type:'up',x:2,y:0,button:'left',in:'chip:1'})
+    await w.clock.settle()
+    expect(w.runs.filter(argv => argv[0] === 'open')).toEqual([])
+    expect(w.windows).toEqual([])
+  })
+}
+
 test('a click on a chip opens the image in Preview', cells, async ($, on) => {
   const w = world(on, { draft: '[Image #1]' })
   await startSession($)
@@ -566,7 +635,7 @@ test('a click on a chip opens the image in Preview', cells, async ($, on) => {
   await ui.pointer({ type: 'down', x: 2, y: 0, button: 'left', in: 'chip:1' })
   await ui.pointer({ type: 'up', x: 2, y: 0, button: 'left', in: 'chip:1' })
   await w.clock.settle()
-  expect(w.runs).toContainEqual(['open', '-a', 'Preview', `${FOLDER}/images/1.png`])
+  expect(w.runs).toContainEqual(['open', '-a', 'Preview', cacheMatch(1)])
 })
 
 test('a sent prompt\'s [Image #N] on its first line takes the pointer and the click: hover shows, a click opens', cells, async ($, on) => {
@@ -591,7 +660,7 @@ test('a sent prompt\'s [Image #N] on its first line takes the pointer and the cl
   await message.pointer({ type: 'down', x: 3, y: 0, button: 'left', in: 'token:1' })
   await message.pointer({ type: 'up', x: 3, y: 0, button: 'left', in: 'token:1' })
   await w.clock.settle()
-  expect(w.runs).toContainEqual(['open', '-a', 'Preview', `${FOLDER}/images/1.png`])
+  expect(w.runs).toContainEqual(['open', '-a', 'Preview', cacheMatch(1)])
 })
 
 test('an [Image #N] past where the first line could wrap gets no click target', cells, async ($, on) => {
@@ -613,7 +682,7 @@ test('where the terminal cannot draw the picture, the card opens in a window of 
 
   expect(w.windows).toHaveLength(1)
   expect(w.windows[0]!.argv.slice(0, 4)).toEqual(['osascript', '-l', 'JavaScript', '-e'])
-  expect(w.windows[0]!.env).toMatchObject({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, IMAGE_PREVIEW_SIZE: '800' })
+  expect(w.windows[0]!.env).toMatchObject({ IMAGE_PREVIEW_FILE: cacheMatch(1), IMAGE_PREVIEW_SIZE: '800' })
   expect(await ui.find({ key: 'image-1' })).toBeUndefined()
 
   // The pointer leaves: the program is ended at its next word.
@@ -632,7 +701,7 @@ test('moving from one image to the next ends the first window and opens the next
   await point(ui, 'chip:1', 'leave')
   await point(ui, 'chip:2')
   await w.clock.advance(300)
-  expect(w.windows.map(opened => [opened.env.IMAGE_PREVIEW_FILE, opened.isEnded])).toEqual([[`${FOLDER}/images/1.png`, true], [`${FOLDER}/images/2.png`, false]])
+  expect(w.windows.map(opened => [opened.env.IMAGE_PREVIEW_FILE, opened.isEnded])).toEqual([[cacheMatch(1), true], [cacheMatch(2), false]])
 })
 
 test('a system that shows no window leaves the band alone', async ($, on) => {
@@ -667,9 +736,9 @@ test('on Linux with a display and Tk, the window is Tk\'s, showing the picture s
   await point(await band($), 'chip:1')
   await w.clock.advance(100)
   expect(w.runs).toContainEqual(['python3', '-c', 'import tkinter'])
-  expect(w.runs).toContainEqual(['magick', `${FOLDER}/images/1.png`, '-resize', '800x800>', `PNG:${FOLDER}/prompt-studio/1.window.png`])
+  expect(w.runs).toContainEqual(['magick', cacheMatch(1,'bmp'), '-resize', '1024x1024>', cacheMatch(1)])
   expect(w.windows[0]!.argv.slice(0, 2)).toEqual(['python3', '-c'])
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/prompt-studio/1.window.png`)
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1))
 })
 
 test('on Linux with no display the band stays unchanged', async ($, on) => {
@@ -693,7 +762,7 @@ test('on Windows the window is PowerShell\'s, the images found under %TEMP%\\cla
   await point(ui, 'chip:1')
   await w.clock.advance(100)
   expect(w.windows[0]!.argv.slice(0, 6)).toEqual(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'])
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${TEMP}/claude/-project-app/s-1/images/1.png`)
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1,'png',`${TEMP}/claude/-project-app/s-1`))
   expect(w.runs.some(argv => argv[0] === 'id' || argv[0] === 'convert' || argv[0] === 'mkdir')).toBe(false)
 })
 
@@ -704,7 +773,7 @@ test('on Windows the images are found under CLAUDE_CODE_TMPDIR\\claude when it i
   const ui = await band($)
   await point(ui, 'chip:1')
   await w.clock.advance(100)
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe('/d/tmp/claude/-project-app/s-1/images/1.png')
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1,'png','/d/tmp/claude/-project-app/s-1'))
 })
 
 test('on Windows a click opens the image in its own viewer', async ($, on) => {
@@ -715,12 +784,10 @@ test('on Windows a click opens the image in its own viewer', async ($, on) => {
   await ui.pointer({ type: 'down', x: 2, y: 0, button: 'left', in: 'chip:1' })
   await ui.pointer({ type: 'up', x: 2, y: 0, button: 'left', in: 'chip:1' })
   await w.clock.settle()
-  // Through the shell, never a new Explorer: `explorer <file>` leaves its process behind.
   expect(w.runs.some(argv => /^explorer/i.test(argv[0]!))).toBe(false)
-  expect(OPEN_FILE).toBe('Invoke-Item -LiteralPath $env:IMAGE_PREVIEW_FILE')
-  const at = w.runs.findIndex(argv => argv.join(' ') === powershell(OPEN_FILE).join(' '))
-  expect(at).toBeGreaterThanOrEqual(0)
-  expect(w.runEnvs[at]).toEqual({ IMAGE_PREVIEW_FILE: '\\Users\\me\\AppData\\Local\\Temp\\claude\\-project-app\\s-1\\images\\1.png' })
+  const viewer = w.windows.find(opened => opened.env.IMAGE_PREVIEW_INTERACTIVE === '1')
+  expect(viewer?.argv).toEqual(powershell(WINDOWS))
+  expect(posix(viewer!.env.IMAGE_PREVIEW_FILE!)).toEqual(cacheMatch(1,'png',`${TEMP}/claude/-project-app/s-1`))
 })
 
 // Under WSL the session is Linux, but the desktop, the pointer and the viewer are Windows'.
@@ -733,7 +800,7 @@ test('under WSL the window is Windows\' PowerShell, its variables crossing over 
   await point(await band($), 'chip:1')
   await w.clock.advance(100)
   expect(w.windows[0]!.argv.slice(0, 6)).toEqual(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'])
-  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toBe(`${FOLDER}/images/1.png`)
+  expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1))
   expect(w.windows[0]!.env.WSLENV).toBe('WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_SIZE:IMAGE_PREVIEW_LIFE')
   expect(w.runs).not.toContainEqual(['python3', '-c', 'import tkinter'])
 })
@@ -747,7 +814,7 @@ test('under WSL without ImageMagick, Windows\' PowerShell shrinks the picture fo
   await point(ui, 'chip:1')
   const at = w.runs.findIndex(argv => argv[0] === 'powershell.exe')
   expect(at).toBeGreaterThan(-1)
-  expect(w.runEnvs[at]).toMatchObject({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, IMAGE_PREVIEW_OUT: `${FOLDER}/prompt-studio/1.bmp`, WSLENV: 'WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_OUT/p:IMAGE_PREVIEW_FORMAT:IMAGE_PREVIEW_SIZE' })
+  expect(w.runEnvs[at]).toMatchObject({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, IMAGE_PREVIEW_OUT: cacheMatch(1,'bmp'), WSLENV: 'WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_OUT/p:IMAGE_PREVIEW_FORMAT:IMAGE_PREVIEW_SIZE' })
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Raster' })
 })
 
@@ -761,9 +828,9 @@ test('under WSL a click opens the image in Windows\' viewer, through powershell.
   await w.clock.settle()
   expect(w.runs.some(argv => /^explorer/i.test(argv[0]!))).toBe(false)
   // The path crosses over in its Windows form (`/p`), as WSL turns it.
-  const at = w.runs.findIndex(argv => argv.join(' ') === ['powershell.exe', ...powershell(OPEN_FILE).slice(1)].join(' '))
-  expect(at).toBeGreaterThanOrEqual(0)
-  expect(w.runEnvs[at]).toEqual({ IMAGE_PREVIEW_FILE: `${FOLDER}/images/1.png`, WSLENV: 'WT_SESSION:IMAGE_PREVIEW_FILE/p' })
+  const viewer = w.windows.find(opened => opened.env.IMAGE_PREVIEW_INTERACTIVE === '1')
+  expect(viewer?.argv).toEqual(['powershell.exe', ...powershell(WINDOWS).slice(1)])
+  expect(viewer?.env).toMatchObject({IMAGE_PREVIEW_FILE:cacheMatch(1),WSLENV:'WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_SIZE:IMAGE_PREVIEW_LIFE:IMAGE_PREVIEW_INTERACTIVE'})
   expect(w.runs.some(argv => argv[0] === 'xdg-open')).toBe(false)
 })
 
@@ -798,7 +865,7 @@ test('混合草稿空会话使用原图片浮窗，切至文字时关闭，不�
   const ui = await band($)
   await ui.post({isOver:true},{in:'peek:16:2'})
   await w.clock.advance(100)
-  expect(w.windows.map(win => win.env.IMAGE_PREVIEW_FILE)).toEqual([`${FOLDER}/images/2.png`])
+  expect(w.windows.map(win => win.env.IMAGE_PREVIEW_FILE)).toEqual([cacheMatch(2)])
   await ui.post({isOver:true},{in:'peek:26:3'})
   await w.clock.advance(100)
   expect(w.windows[0]!.isEnded).toBe(true)

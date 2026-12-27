@@ -102,12 +102,17 @@ except tk.TclError as error:
     print('error: no display: %s' % error, flush=True)
     sys.exit(1)
 root.withdraw()
-root.overrideredirect(True)
-for name, value in (('-topmost', True), ('-type', 'tooltip')):
-    try:
-        root.attributes(name, value)
-    except tk.TclError:
-        pass
+interactive = os.environ.get('IMAGE_PREVIEW_INTERACTIVE') == '1'
+if interactive:
+    root.title('Prompt Studio · Image')
+    root.bind('<Escape>', lambda _: root.destroy())
+else:
+    root.overrideredirect(True)
+    for name, value in (('-topmost', True), ('-type', 'tooltip')):
+        try:
+            root.attributes(name, value)
+        except tk.TclError:
+            pass
 try:
     image = tk.PhotoImage(file=os.environ.get('IMAGE_PREVIEW_FILE', ''))
 except tk.TclError:
@@ -149,7 +154,8 @@ def beat():
 
 
 beat()
-root.after(int(life * 1000), root.destroy)
+if not interactive:
+    root.after(int(life * 1000), root.destroy)
 root.mainloop()
 `
 
@@ -159,12 +165,10 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $largest = if ($env:IMAGE_PREVIEW_SIZE) { [int]$env:IMAGE_PREVIEW_SIZE } else { 800 }
 $life = if ($env:IMAGE_PREVIEW_LIFE) { [int]$env:IMAGE_PREVIEW_LIFE } else { 120 }
-# A form that shows without taking the focus, as a tool window, topmost, the pointer passing through.
-# Compiled once into the temp folder, then loaded from there: compiling takes a second.
-$assembly = Join-Path $env:TEMP 'image-preview-popup-1.dll'
-if (-not (Test-Path $assembly)) {
-  try {
-  Add-Type -OutputAssembly $assembly -OutputType Library -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+# 悬停浮窗的类型只在当前进程中编译，不加载共享临时目录中的 DLL。
+$interactive = $env:IMAGE_PREVIEW_INTERACTIVE -eq '1'
+if (-not $interactive) {
+  Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 public class ImagePreviewPopup : System.Windows.Forms.Form {
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override System.Windows.Forms.CreateParams CreateParams {
@@ -176,11 +180,7 @@ public class ImagePreviewPopup : System.Windows.Forms.Form {
   }
 }
 '@
-  } catch {
-    # Another preview compiling it at the same time: its file is used.
-  }
 }
-Add-Type -Path $assembly
 try { $image = [System.Drawing.Image]::FromFile($env:IMAGE_PREVIEW_FILE) } catch { [Console]::Out.WriteLine('error: cannot read the image'); exit 1 }
 $cursor = [System.Windows.Forms.Cursor]::Position
 $area = [System.Windows.Forms.Screen]::FromPoint($cursor).WorkingArea
@@ -197,10 +197,17 @@ if ($y -lt $area.Top) { $y = $cursor.Y + $gap }
 if ($x + $width -gt $area.Right) { $x = $cursor.X - $gap - $width }
 $x = [Math]::Max($area.Left, [Math]::Min($x, $area.Right - $width))
 $y = [Math]::Max($area.Top, [Math]::Min($y, $area.Bottom - $height))
-$form = New-Object ImagePreviewPopup
-$form.FormBorderStyle = 'None'
-$form.ShowInTaskbar = $false
-$form.TopMost = $true
+if ($interactive) {
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = 'Prompt Studio - Image'
+  $form.KeyPreview = $true
+  $form.add_KeyDown({ if ($_.KeyCode -eq 'Escape') { $form.Close() } })
+} else {
+  $form = New-Object ImagePreviewPopup
+  $form.FormBorderStyle = 'None'
+  $form.ShowInTaskbar = $false
+  $form.TopMost = $true
+}
 $form.StartPosition = 'Manual'
 $form.Bounds = New-Object System.Drawing.Rectangle($x, $y, $width, $height)
 $form.BackColor = [System.Drawing.Color]::FromArgb(32, 32, 32)
@@ -212,10 +219,12 @@ $box.SizeMode = 'Zoom'
 $box.Image = $image
 $form.Controls.Add($box)
 $form.add_Shown({ [Console]::Out.WriteLine('shown'); [Console]::Out.Flush() })
-$timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = $life * 1000
-$timer.add_Tick({ $form.Close() })
-$timer.Start()
+if (-not $interactive) {
+  $timer = New-Object System.Windows.Forms.Timer
+  $timer.Interval = $life * 1000
+  $timer.add_Tick({ $form.Close() })
+  $timer.Start()
+}
 $beat = New-Object System.Windows.Forms.Timer
 $beat.Interval = 100
 $beat.add_Tick({ try { [Console]::Out.WriteLine('.'); [Console]::Out.Flush() } catch { $form.Close() } })
@@ -264,6 +273,3 @@ export function encodedCommand (script: string) {
 
 /** How PowerShell runs one of these scripts: no profile, no prompts, no script policy in the way. */
 export const powershell = (script: string) => ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedCommand(script)]
-
-/** Opens IMAGE_PREVIEW_FILE with its app, as a double-click does, without starting Explorer. */
-export const OPEN_FILE = 'Invoke-Item -LiteralPath $env:IMAGE_PREVIEW_FILE'

@@ -5,8 +5,10 @@ import os
 import tempfile
 from pathlib import Path
 import re
+import struct
 import sys
 import time
+import zlib
 
 import pexpect
 
@@ -22,6 +24,13 @@ def mixed(width, mode):
     with tempfile.TemporaryDirectory(prefix='studio-mixed-') as folder:
         image = Path(folder) / 'red.png'
         image.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'))
+        if mode == 'switch':
+            # 合成蓝色 PNG，与旧会话的红色像素区分开。
+            def chunk(tag, data):
+                return struct.pack('>I',len(data)) + tag + data + struct.pack('>I',zlib.crc32(tag+data))
+            blue = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR',struct.pack('>2I5B',1,1,8,2,0,0,0))
+            blue += chunk(b'IDAT',zlib.compress(b'\0\0\0\xff')) + chunk(b'IEND',b'')
+            image.with_name('blue.png').write_bytes(blue)
         exercise(width, image=image, mode=mode)
 
 
@@ -52,6 +61,8 @@ def run_repl(width, fixture, *, image, mode):
                DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', VISUAL=editor, EDITOR=editor)
     if image:
         env.update(SSH_TTY='qa')  # 不弹出系统窗口，验收终端实际绘制像素。
+    if mode == 'switch':
+        env.update(COLORTERM='truecolor', CLAUDE_CODE_TMPDIR=str(fixture))
     env.update(PROMPT_STUDIO_PREVIEW='2', PROMPT_STUDIO_EXCERPT='1', PROMPT_STUDIO_EDIT='block')
     c = pexpect.spawn('claude', [
         '--strict-mcp-config', '--setting-sources', '', '--plugin-dir', str(ROOT/'plugins/prompt-studio'),
@@ -61,7 +72,9 @@ def run_repl(width, fixture, *, image, mode):
     arrows = []
     header_rows = []
     buffer_columns = []
+    last_frame = ''
     def step(keys='', wait=.6):
+        nonlocal last_frame
         if keys:
             c.send(keys)
         end = time.monotonic()+wait
@@ -79,6 +92,7 @@ def run_repl(width, fixture, *, image, mode):
         if '‹' in out:
             frame = out[:out.rindex('‹')].split('\x1b[H')[-1]
             header_rows.append(1+sum(map(int,re.findall(r'\x1b\[(\d+)B',frame))))
+        last_frame = out
         text = re.sub(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\a]*?\a|[()][AB0])','',out)
         if 'Trust this repository' in text or 'Yes, I trust' in text:
             raise RuntimeError('需要用户自行确认仓库信任')
@@ -118,6 +132,30 @@ def run_repl(width, fixture, *, image, mode):
             assert 'STUDIO-CHECK' not in page and 'Saveandclose' not in page, page[-260:]
             assert slot in page, page[-260:]
 
+        if mode == 'switch':
+            def preview(path, color):
+                paste(A)
+                inserted = paste(str(path))
+                label = re.search(r'\[Image#(\d+)\]',inserted)
+                assert label, inserted[-200:]
+                picture = step('\x1b[<35;14;27M',1)
+                assert '▀' in picture and f';{color}m' in last_frame, picture[-250:]
+                step('\x1b[<35;65;27M',.4)
+                return label[1]
+
+            number = preview(image,'255;0;0')
+            before = {p.parent for p in fixture.glob(f'claude-*/**/images/{number}.png')}
+            assert len(before) == 1, '未找到旧会话的合成图片目录'
+            assert 'Selected' in step('\x1b[17~')
+            step('\x7f')  # 用原生删除清空合成草稿，再输入宿主斜杠命令。
+            command = step('/clear')
+            assert '/clear' in command, command[-250:]
+            clear = step('\r',1.4)
+            number = preview(image.with_name('blue.png'),'0;0;255')
+            after = {p.parent for p in fixture.glob(f'claude-*/**/images/{number}.png')}
+            assert after - before, f'未取得新会话的图片目录：{clear[-260:]!r}'
+            print('PASS: 真实 /clear 后再次粘贴，悬停只显示新会话的蓝色图片')
+            return
         if mode == 'hover':
             for text in (A,str(image),B):
                 paste(text)
@@ -147,7 +185,7 @@ def run_repl(width, fixture, *, image, mode):
                 paste(text)
             row = 26 if width == 86 else 27
             picture = tap(34,row)
-            assert '4/4' in picture and 'Open' in picture and '▀' in picture, picture[-180:]
+            assert '4/4' in picture and 'Open' not in picture and '▀' in picture, picture[-180:]
             text = tap(arrows[-1],header_rows[-1],1.5)
             folded(text,'Text#3')
             assert 'Ctrl+G' in text, text[-240:]
@@ -189,10 +227,12 @@ if __name__ == '__main__':
         print('STUDIO-CHECK-OK',flush=True)
     elif sys.argv[1:] == ['--buffer']:
         exercise(164,mode='buffer')
+    elif sys.argv[1:] == ['--switch-image']:
+        mixed(164,'switch')
     else:
         args = sys.argv[1:]
         if args and args not in (['--mixed'],['--hover'],['--triple']):
-            sys.exit('Usage: check-studio-preview.py [--buffer | --mixed | --hover | --triple]')
+            sys.exit('Usage: check-studio-preview.py [--buffer | --mixed | --hover | --triple | --switch-image]')
         for cols in (164,86):
             for mode in (args[0][2:],) if args else ('hover','mixed','single','triple'):
                 if mode in ('hover','mixed'):
