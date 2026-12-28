@@ -157,6 +157,42 @@ class ModWorkflow(unittest.TestCase):
         self.cli('check', '--base', base, '--static')
         self.cli('check', 'second-mod', '--base', base, '--static', error='超出')
 
+    def test_market_ids_follow_scaffold_rules_before_command_hints(self):
+        self.baseline()
+        data = json.loads(self.market.read_text())
+        data['plugins'][0]['name'] = 'bad;name'
+        self.market.write_text(json.dumps(data))
+        output = self.cli('check', '--types', error='插件名称不合法')
+        self.assertNotIn('--plugin-dir', output)
+
+    def test_diagnostics_escape_control_characters(self):
+        base = self.baseline()
+        (self.root / 'other\x1b[0m.md').touch()
+        output = self.cli('check', 'sample-mod', '--static', '--base', base, error='other')
+        self.assertNotIn('\x1b', output)
+        data = json.loads(self.market.read_text())
+        data['renames']['old\x1b[0m'] = 'unknown'
+        self.market.write_text(json.dumps(data))
+        output = self.cli('check', '--static', error='rename')
+        self.assertNotIn('\x1b', output)
+
+    def test_hook_cannot_use_version_exempt_location(self):
+        self.baseline()
+        hooks = self.mod / 'hooks/hooks.json'
+        entry = self.mod / 'tests/entry.ts'
+        entry.touch()
+        (self.mod / 'hooks/entry.test.ts').touch()
+        (self.mod / 'hooks/link.ts').symlink_to(entry)
+        for module in ('./../tests/entry.ts', './link.ts', './entry.test.ts'):
+            with self.subTest(module=module):
+                hooks.write_text(json.dumps({'modules': [module]}))
+                target = self.mod / 'hooks' / module
+                self.git('add', '.')
+                base = self.git('write-tree')
+                target.write_text('// 仅改入口\n')
+                self.cli('check', '--static', '--base', base, error='hooks module')
+                target.write_text('')
+
     def test_missing_baseline_fails_closed(self):
         self.baseline()
         self.cli('check', '--static', '--base', 'missing-reference', error='基准')

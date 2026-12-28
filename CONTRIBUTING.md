@@ -22,7 +22,7 @@ python3 -I scripts/mods.py check example-mod --base "$base"
 | `tests/register.test.ts` | 用合成输入验证可见结果和失败分支，替换模板断言 |
 | `README.md` | 用法、默认行为、适用布局、数据访问与降级；模型调用写明触发条件与费用 |
 
-如需会话状态，补 `types/index.d.ts` 和 manifest 的 `types`，只写自己的命名空间。运行代码不从仓库根或其他插件导入。测试放 `tests/`，也兼容原有的 `hooks/*.test.ts(x)`。不要把运行资源放进测试或文档目录。
+如需会话状态，补 `types/index.d.ts` 和 manifest 的 `types`，只写自己的命名空间。运行代码不从仓库根或其他插件导入。测试放 `tests/`，也兼容原有的 `hooks/*.test.ts(x)`。不要把运行资源放进测试或文档目录。hook 入口必须是 `hooks/` 内的非测试文件，禁止父目录路径和符号链接，避免入口变更被误判为仅改测试或文档。
 
 在独立终端加载开发目录，排除同名市场副本，确认命令能用，再退出并检查类型：
 

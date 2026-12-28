@@ -4,6 +4,7 @@
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -73,6 +74,11 @@ test('交互终端注册命令，只在本地显示结果', async ($, on) => {{
     print(json.dumps(dict(name=name, source=f'./plugins/{name}', description=description), ensure_ascii=False))
 
 
+def display(value: object) -> str:
+    text = str(value)
+    return text if text.isprintable() else repr(text)
+
+
 def git(*args: str) -> str:
     return subprocess.check_output(['git', *args], cwd=ROOT).decode('utf-8', 'surrogateescape')
 
@@ -103,7 +109,7 @@ def review_size(path: Path, tree: str, old_paths: set[str]) -> None:
     key = path.as_posix()
     before = len(git('show', f'{tree}:{key}').splitlines()) if key in old_paths else 0
     if lines > before:
-        print(f'复核：{key} 从 {before} 增至 {lines} 行。请说明职责或提取独立逻辑，不按行数机械拆分。')
+        print(f'复核：{display(key)} 从 {before} 增至 {lines} 行。请说明职责或提取独立逻辑，不按行数机械拆分。')
 
 
 def check_changes(base: str, plugin: str | None) -> None:
@@ -138,16 +144,20 @@ def check_changes(base: str, plugin: str | None) -> None:
             continue
         version = json.loads((ROOT / manifest).read_text(encoding='utf-8'))['version']
         if manifest not in old_paths:
-            print(f'{name}：新增 → {version}')
+            print(f'{display(name)}：新增 → {display(version)}')
             continue
         previous = json.loads(git('show', f'{tree}:{manifest}'))['version']
         payload = [str(p) for p in paths if runtime(p)]
-        print(f'{name}：{previous} → {version}，运行文件变更 {len(payload)} 个')
+        print(f'{display(name)}：{display(previous)} → {display(version)}，运行文件变更 {len(payload)} 个')
         if payload and precedence(version) <= precedence(previous):
             errors.append(f'{name} 需要升版（高于 {previous}）：' + ', '.join(payload))
     if errors:
         raise ValueError('\n'.join(errors))
-    subprocess.run(['git', 'diff', '--check', tree, '--'], cwd=ROOT, check=True)
+    # Git 会回显有空白问题的源行，也要按不可信文本处理。
+    try:
+        git('diff', '--check', tree, '--')
+    except subprocess.CalledProcessError as error:
+        raise ValueError('Git 空白检查失败：' + error.output.decode('utf-8', 'replace').strip()) from error
 
 
 def check(args: argparse.Namespace) -> None:
@@ -165,8 +175,9 @@ def check(args: argparse.Namespace) -> None:
             for path in ('tsconfig.json', '.claude-plugin/types/tsconfig.json')
         )]
         if missing:
-            flags = ' '.join(f'--plugin-dir ./plugins/{target}' for target in missing)
-            raise ValueError(f'缺少本机声明，请先排除同名安装版，在独立终端运行 claude {flags}')
+            flags = [arg for target in missing for arg in ('--plugin-dir', f'./plugins/{target}')]
+            command = shlex.join(['claude', *flags])
+            raise ValueError(f'缺少本机声明，请先排除同名安装版，在独立终端运行 {command}')
     subprocess.run(['claude', '--version'], cwd=ROOT, check=True)
     if not name:
         subprocess.run(['claude', 'plugin', 'validate', '.'], cwd=ROOT, check=True)
@@ -199,7 +210,7 @@ def main() -> int:
         else:
             check(args)
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
-        print(f'检查或创建失败：{error}', file=sys.stderr)
+        print(f'检查或创建失败：{display(error)}', file=sys.stderr)
         return 1
     return 0
 

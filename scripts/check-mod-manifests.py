@@ -12,6 +12,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
+PLUGIN_ID = re.compile(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*')
 NUMBER = r"(?:0|[1-9][0-9]*)"
 PRE = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 SEMVER = re.compile(
@@ -66,7 +67,7 @@ def check_plugin(directory: Path) -> list[str]:
         version = manifest.get('version')
         if not isinstance(version, str) or not SEMVER.fullmatch(version):
             errors.append(f"插件版本不是合法 semver：{name} -> {version!r}")
-        if 'types' in manifest and not local_file(directory, directory, manifest['types']):
+        if 'types' in manifest and not local_file(directory, manifest['types']):
             errors.append(f"{name} 的 types 必须指向插件内的声明文件")
 
     hooks = load_manifest(directory / 'hooks/hooks.json', '缺少 hooks manifest', errors)
@@ -76,16 +77,18 @@ def check_plugin(directory: Path) -> list[str]:
             errors.append(f"hooks.json 的 modules 必须是非空数组：{name}")
         else:
             for module in modules:
-                if not local_file(directory, directory / 'hooks', module):
-                    errors.append(f"hooks module 必须是插件内的相对文件：{name} -> {module!r}")
+                # 只允许 hooks/ 下的普通运行文件，不让测试或文档豁免覆盖可执行入口。
+                if (not isinstance(module, str) or module.endswith(('.test.ts', '.test.tsx'))
+                        or not local_file(directory / 'hooks', module)):
+                    errors.append(f"hooks module 必须是插件内 hooks/ 下的非测试文件，不能使用链接：{name} -> {module!r}")
     return errors
 
 
-def local_file(directory: Path, start: Path, value: object) -> bool:
-    if not isinstance(value, str) or not value.startswith('./'):
+def local_file(start: Path, value: object) -> bool:
+    if not isinstance(value, str) or not value.startswith('./') or '..' in Path(value).parts:
         return False
     path = start / value
-    return path.resolve().is_relative_to(directory) and path.is_file()
+    return path.resolve() == path and path.is_relative_to(start) and path.is_file()
 
 
 def check(plugin: str | None = None) -> list[str]:
@@ -101,6 +104,8 @@ def check(plugin: str | None = None) -> list[str]:
         if path.is_dir() and not path.name.startswith(".")
     }
     if plugin is not None:
+        if not PLUGIN_ID.fullmatch(plugin):
+            return [f'插件名称不合法：{plugin!r}']
         if plugin not in directories:
             return [f"插件目录不存在：{plugin}"]
         return check_plugin(ROOT / 'plugins' / plugin)
@@ -112,8 +117,8 @@ def check(plugin: str | None = None) -> list[str]:
             continue
         name = entry.get("name")
         source = entry.get("source")
-        if not isinstance(name, str) or not name:
-            errors.append("插件条目缺少非空 name")
+        if not isinstance(name, str) or not PLUGIN_ID.fullmatch(name):
+            errors.append(f"插件名称不合法：{name!r}")
             continue
         if name in names:
             errors.append(f"重复的插件 name：{name}")
@@ -166,7 +171,7 @@ def main() -> int:
         errors = [str(error)]
     if errors:
         for error in errors:
-            print(f"ERROR: {error}", file=sys.stderr)
+            print('ERROR:', error if error.isprintable() else repr(error), file=sys.stderr)
         return 1
     print(f"OK: {args.plugin} 插件目录" if args.plugin else "OK: marketplace 与插件目录一致")
     return 0
