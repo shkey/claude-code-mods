@@ -1,33 +1,58 @@
-# Claude Code mods: statusline, prompt timeline, session browser, turn recaps and prompt editing
+# Claude Code mods: composer, cockpit and session history
 
 **English** · [简体中文](README.zh-CN.md)
 
-An independent plugin marketplace for the Claude Code terminal. Check token usage, jump to earlier messages, find a past session, recap a reply and draft your next prompt, or preview pasted images. Install only the plugins you want.
+Choose a Claude Code terminal mod by what you want to do. Install, configure, update or remove each one independently.
 
-| Plugin | What it does |
-| --- | --- |
-| [status-band](plugins/status-band/README.md) | A statusline above the prompt with context usage, token counts, request timing, tool activity, subagents, and Git status. |
-| [prompt-timeline](plugins/prompt-timeline/README.md) | A sidebar for conversation navigation. Click a prompt or reply to jump to its message in the current view. |
-| [resume-lens](plugins/resume-lens/README.md) | Search past sessions in the current project. Preview the last exchange, model, context estimate and tool activity before resuming. |
-| [turn-compass](#turn-compass) | Recap the latest reply and preview suggested next prompts. Click to fill an editable draft without sending it. |
-| [prompt-studio](plugins/prompt-studio/README.md) | Select drafts, edit multiline text, and browse pasted text and images. |
+[Install](#install) · [Use and configure](#use-and-configure) · [Update](#update) · [Contribute a mod](CONTRIBUTING.md)
 
-Prompt Studio, Resume Lens and the Turn Compass terminal UI were tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
+## Product groups
+
+| Group | Plugins | Use it for |
+| --- | --- | --- |
+| Prompt Composer | [prompt-studio](plugins/prompt-studio/README.md), [turn-compass](#turn-compass) | Edit the current draft, preview attachments and optionally generate next-step suggestions. |
+| Session Cockpit | [status-band](plugins/status-band/README.md), [prompt-timeline](plugins/prompt-timeline/README.md) | Observe the current run and jump around the active conversation. |
+| Session History | [resume-lens](plugins/resume-lens/README.md) | Search and resume a previous session in the current project. |
+
+The groups are documentation profiles, not runtime dependencies. `turn-compass` may send conversation excerpts to a separate model and can incur charges; `prompt-studio`, `status-band`, `prompt-timeline` and `resume-lens` do not call a model for their normal local UI features.
+
+Prompt Studio, Resume Lens and the Turn Compass terminal UI were tested with Claude Code 2.1.358. The other mods were tested with 2.1.332. These are tested versions, not minimum-version claims. Use the fullscreen terminal renderer for prompt navigation, image hover and the full-window session browser.
 
 ## Install
 
-Add the marketplace once, then run the install commands for the mods you want:
+Add the marketplace once, then choose a profile or run just the line for the plugin you want. If you’re upgrading from Image Preview in this marketplace, [check the old scope and settings before refreshing](plugins/prompt-studio/README.md#upgrading-from-image-preview).
 
 ```sh
 claude plugin marketplace add shkey/claude-code-mods --scope user
-claude plugin install status-band@claude-code-mods --scope user
-claude plugin install prompt-timeline@claude-code-mods --scope user
-claude plugin install resume-lens@claude-code-mods --scope user
-claude plugin install turn-compass@claude-code-mods --scope user
+```
+
+### Input enhancement
+
+```sh
 claude plugin install prompt-studio@claude-code-mods --scope user
 ```
 
-If this marketplace is already installed but a mod is missing, refresh it using the first command under [Update](#update). Restart Claude Code without a development `--plugin-dir` for the same mod. Use Claude Code's fullscreen terminal renderer for the timeline and image hover. Select it in `/config`, or set `"tui": "fullscreen"` in your Claude Code settings.
+### Input enhancement + AI suggestions
+
+```sh
+claude plugin install prompt-studio@claude-code-mods --scope user
+claude plugin install turn-compass@claude-code-mods --scope user
+```
+
+### Current-session cockpit
+
+```sh
+claude plugin install status-band@claude-code-mods --scope user
+claude plugin install prompt-timeline@claude-code-mods --scope user
+```
+
+### Session history
+
+```sh
+claude plugin install resume-lens@claude-code-mods --scope user
+```
+
+To install a single plugin, run only its line. If this marketplace is already installed but a mod is missing, refresh it using the first command under [Update](#update). Restart Claude Code without a development `--plugin-dir` for the same mod. Select the fullscreen renderer in `/config`, or set `"tui": "fullscreen"` in your Claude Code settings.
 
 If you already use Better Claude's Image Preview, disable that copy before running this one. This leaves it installed:
 
@@ -36,6 +61,8 @@ claude plugin disable image-preview@better-claude --scope user
 ```
 
 ## Use and configure
+
+Starting with Prompt Studio 0.3.3, the attachment ribbon is no longer pinned above Status Band. Look for the attachment labels rather than a fixed row. No change to installation order is needed.
 
 ### status-band
 
@@ -143,6 +170,21 @@ If you no longer want any mods from this marketplace, remove the marketplace too
 ```sh
 claude plugin marketplace remove claude-code-mods
 ```
+
+## Contributing
+
+Start in a dedicated worktree. The scaffold creates only a new plugin directory; it does not edit the marketplace or install anything. Replace `example-mod` with your ID. Run the last command as the integrator **after** registering the plugin and updating both homepages.
+
+```sh
+python3 -I scripts/mods.py new example-mod
+python3 -I scripts/mods.py check example-mod
+```
+
+```sh
+python3 -I scripts/mods.py check --static --base origin/main
+```
+
+Use the last installable revision as the comparison base. See the [contributor guide](CONTRIBUTING.md), [architecture](docs/architecture.md) and [combination checks](docs/testing-matrix.md) for type checks, shared files and release verification.
 
 ## Upstream & acknowledgments
 

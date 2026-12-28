@@ -32,7 +32,7 @@ Turn it off with the **Preview in a window** option (`/config`) to keep the prev
 
 ## In the terminal
 
-When Status Band is also installed, the draft image labels appear immediately above it. This fork keeps the upstream floating card when it fits above the prompt. When a draft has too little transcript space, the preview uses the upstream pointer window instead of adding rows to the status band. If the window is disabled or unavailable, click the chip to open the image.
+The attachment ribbon shares the area above the prompt with other mods. Studio leaves the row order unchanged; the ribbon is not pinned to a particular status row. This fork keeps the upstream floating card when it fits above the prompt. When a draft has too little transcript space, the preview uses the upstream pointer window instead of adding rows to the status band. If the window is disabled or unavailable, click the chip to open the image.
 
 In Ghostty and kitty the terminal draws the picture itself, through the kitty graphics protocol, using the verified PNG bytes held in memory. The first card asks Claude Code whether the terminal drew it. If it cannot, Studio falls back to a window or colored cells. Elsewhere, without the window, it is drawn in colored block elements: each cell is sampled at eight by eight points, in linear light, and drawn with the half, eighth or quarter block (`▀ ▂ ▎ ▚ …`) that splits those points best, in their two colors, in any terminal with true color. Cells are coarse: a screenshot of text shows its layout, not text you can read.
 

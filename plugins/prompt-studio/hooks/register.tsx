@@ -79,16 +79,6 @@ export const register: Register = (on, options) => {
     return result
   }).catch(($, e, next) => next(e))
 
-  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
-    if (e.surface !== 'terminal') return next(e)
-    const rows = [...e.props.rows]
-    const image = rows.findIndex(row => row.plugin === 'prompt-studio')
-    const status = rows.findIndex(row => row.plugin === 'status-band')
-    if (status < 0 || image <= status) return next(e)
-    rows.splice(status, 0, rows.splice(image, 1)[0]!)
-    return next({ ...e, props: { ...e.props, rows } })
-  })
-
   on('ui.render', { component: 'AbovePrompt', surface:'terminal' }, async ($,e,next) => {
     if (e.surface !== 'terminal' || e.props.hasSurvey || e.viewport?.isFullscreen === false) return next(e)
     if (enabled) await sizeImages($,e.viewport?.rows)

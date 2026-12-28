@@ -1,6 +1,6 @@
 # Prompt Studio 开发与验收
 
-适用对象：维护者、贡献者及协作 AI Agent。本文以 `0.3.2` 和 Claude Code `2.1.358` 为基线；可安装版本以市场与安装记录为准。使用方法见[中文指南](README.zh-CN.md)和[英文指南](README.md)，通用发布规则见[仓库 AGENTS.md](../../AGENTS.md)。
+适用对象：维护者、贡献者及协作 AI Agent。本文以 `0.3.3` 源码和 Claude Code `2.1.358` 为基线；可安装版本以市场与安装记录为准。使用方法见[中文指南](README.zh-CN.md)和[英文指南](README.md)，通用发布规则见[仓库 AGENTS.md](../../AGENTS.md)。
 
 ## 开发入口
 
@@ -34,11 +34,12 @@ claude --plugin-dir ./plugins/prompt-studio --settings "$settings"
 claude plugin validate .
 claude plugin validate plugins/prompt-studio
 claude plugin test plugins/prompt-studio
-(cd plugins/prompt-studio && bun x --bun -p typescript tsc -p .)
+(cd plugins/prompt-studio && test -f .claude-plugin/types/tsconfig.json && bun x --bun -p typescript tsc --noEmit -p .)
 python3 -I scripts/check-studio-boundaries.py
 sh -n plugins/prompt-studio/native/prompt-studio-editor
 python3 -I scripts/check-studio-tty.py
 python3 -I scripts/check-studio-preview.py
+python3 -I scripts/check-studio-preview.py --combo
 python3 -I scripts/check-studio-preview.py --buffer
 python3 -I scripts/check-studio-preview.py --switch-image
 python3 -I scripts/check-studio-preview.py --history

@@ -2,17 +2,19 @@
 
 [简体中文](README.zh-CN.md) · [Image rendering](IMAGES.md) · [Preview build migration](native/README.md) · [Development and verification](DEVELOPMENT.md)
 
-Select drafts, edit multiline text, and preview attachments locally without a model call or a vendor-specific terminal. Version 0.3.2 was tested with Claude Code 2.1.358. Use fullscreen for the attachment ribbon, hover and mouse controls.
+Select drafts, edit multiline text, and preview attachments locally without a model call or a vendor-specific terminal. Version 0.3.3 was tested in the Claude Code 2.1.358 terminal. Use fullscreen for the attachment ribbon, hover and mouse controls.
 
 ```text
 /plugin install prompt-studio --marketplace shkey/claude-code-mods
 ```
 
-## Updating Prompt Studio 0.3.0 or 0.3.1
+## Updating Prompt Studio
+
+Starting with 0.3.3, Studio leaves the order of rows above the prompt unchanged. Look for the attachment labels rather than a fixed position next to the status band. If you use Turn Compass, copy any local edits and close the Studio pane before picking a suggestion for an empty draft.
 
 Version 0.3.2 prevents a pending selection from carrying over to another session, isolates previews when you switch projects, locates images in long project paths and dismisses previews when you page through attachments. If the underlying draft changes, the pane flags your local copy. Copy any edits you want to keep, then choose **Refresh** to load the current draft.
 
-Update at the original scope. For a project installation, run these commands inside the project with `project` instead of `user`. Check for version `0.3.2`, then start a fresh session without `--plugin-dir`.
+Update at the original scope. For a project installation, run these commands inside the project with `project` instead of `user`. Check the installed version (`0.3.3` or later for the new row behavior), then start a fresh session without `--plugin-dir`.
 
 ```sh
 claude plugin marketplace update claude-code-mods
@@ -22,7 +24,7 @@ claude plugin list --json
 
 ## Upgrading from Image Preview
 
-This marketplace replaces `image-preview` 0.2.6 with `prompt-studio` 0.3.2. Keep `image-preview@better-claude` separate: don't enable two preview implementations. The marketplace rename can move settings without installing the new runtime. Check the old scope, enabled state and `window` preference first. Refresh the market, inspect the list, and **only for an enabled old installation missing the new runtime**, install the new ID at the same scope (example: user). Installation enables it. If the old plugin was disabled, skip installation until you want it enabled.
+This marketplace replaces `image-preview` 0.2.6 with `prompt-studio`. Keep `image-preview@better-claude` separate: don't enable two preview implementations. The marketplace rename can move settings without installing the new runtime. Check the old scope, enabled state and `window` preference first. Refresh the market, inspect the list, and **only for an enabled old installation missing the new runtime**, install the new ID at the same scope (example: user). Installation enables it. If the old plugin was disabled, skip installation until you want it enabled.
 
 ```sh
 claude plugin marketplace update claude-code-mods

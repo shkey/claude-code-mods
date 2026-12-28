@@ -2,17 +2,19 @@
 
 [English](README.md) · [图片显示与平台要求](IMAGES.md) · [预发布试用者迁移](native/README.md) · [开发与验收](DEVELOPMENT.md)
 
-在 Claude Code 终端里全选草稿、编辑多行文字和预览附件。基础功能不依赖特定终端，不读取系统剪贴板，不调用模型。`0.3.2` 使用 Claude Code `2.1.358` 验证。鼠标操作和附件栏需使用全屏终端布局。
+在 Claude Code 终端里全选草稿、编辑多行文字和预览附件。基础功能不依赖特定终端，不读取系统剪贴板，不调用模型。`0.3.3` 在 Claude Code `2.1.358` 上通过终端测试。鼠标操作和附件栏需使用全屏终端布局。
 
 ```text
 /plugin install prompt-studio --marketplace shkey/claude-code-mods
 ```
 
-## 从 Prompt Studio 0.3.0 或 0.3.1 更新
+## 更新 Prompt Studio
+
+从 `0.3.3` 起，Studio 不再调整输入框上方各行的顺序。请按附件标签找预览入口，它不一定紧挨状态栏。与 Turn Compass 搭配时，先复制需要保留的面板修改、关闭面板，再在空草稿上选择建议。
 
 `0.3.2` 修复了跨会话全选、切换项目后误用旧图片、长目录找图和附件翻页后的悬停残留。原稿变化时，面板会提示当前编辑的是本地副本。先复制要保留的修改，再点 **Refresh** 载入原稿。
 
-按原安装作用域更新。以下为用户级示例，项目级请在项目内把 `user` 改为 `project`。确认版本为 `0.3.2` 后，新开不带 `--plugin-dir` 的会话。
+按原安装作用域更新。以下为用户级示例，项目级请在项目内把 `user` 改为 `project`。核对安装版本（新行序行为需要 `0.3.3` 或更高版本），再新开不带 `--plugin-dir` 的会话。
 
 ```sh
 claude plugin marketplace update claude-code-mods
@@ -22,7 +24,7 @@ claude plugin list --json
 
 ## 从 Image Preview 迁移
 
-本市场用 Prompt Studio 0.3.2 替代 Image Preview 0.2.6。先记下原作用域、启用状态和 `window` 值。**市场刷新可能只迁移配置，没有安装新版**。更新后再次核对新 ID、版本与安装路径。
+本市场用 Prompt Studio 替代 Image Preview 0.2.6。先记下原作用域、启用状态和 `window` 值。**市场刷新可能只迁移配置，没有安装新版**。更新后再次核对新 ID、版本与安装路径。
 
 ```sh
 claude plugin marketplace update claude-code-mods

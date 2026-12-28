@@ -5,6 +5,14 @@
 - 每个插件放在 `plugins/<name>/`，独立维护 manifest、README、源码和测试。根 `.claude-plugin/marketplace.json` 只登记插件及来源；目录名、市场条目名与 manifest 名必须一致。
 - 从新拉取的 `origin/main` 建独立 Git worktree。一个任务一个 worktree。先声明改动范围和验收条件；不要把其他任务的未提交改动带入本次发布。
 - 维护上游插件时，记录上游来源、同步基线和本地差异。保留许可证与致谢。不顺手改写上游文件。
+- 产品分组不是运行时依赖。每个插件必须能独立安装、禁用、升级和回滚。见[架构约定](docs/architecture.md)。
+
+### 并行任务
+
+- 开始前写清「固定基准 SHA、唯一写入者、允许的目录或文件、不能改变的行为、验收命令」。先核对当前工作树路径和分支；并行写入任务不共用工作树。遇到范围外改动先停下核对归属，不代别人回退。
+- 插件作者只写 `plugins/<id>/`。市场、双语首页、公共脚本和仓库规则由集成人统一修改。新插件用[开发指南](CONTRIBUTING.md)的脚手架和单插件检查，未登记也能验收。同插件并行要进一步分文件，入口、状态契约和版本号不能多人同时改。
+- `register` 只编排事件；新增逻辑优先隔离纯计算、宿主读写和绘制。审查增长的大文件时说明为何仍是同一职责。状态变更需检查失败、取消、切换后迟到结果；改用户交互需验证原稿和其他插件不受影响。
+- 交接包含实际文件、版本、验证证据和未验证项。集成人在最终工作树复跑检查，不把分支各自通过等同于组合通过。
 
 ## 2. 开发、调试与运行验收
 
@@ -18,21 +26,20 @@ claude --version
 claude --plugin-dir ./plugins/prompt-timeline
 ```
 
-退出独立开发会话后，从仓库根目录运行以下检查。示例插件名按任务替换。类型检查使用上一步生成的声明。
+退出开发会话后，在仓库根运行。单插件作者用第一条，替换插件名和任务起点（示例假定 `origin/main` 未推进）；集成人用后两条，先确认发布基准，并准备所有插件的本机声明。缺声明不能把静态检查当作类型通过。
 
 ```sh
-claude plugin validate .
-claude plugin validate plugins/prompt-timeline
-claude plugin test plugins/prompt-timeline
-(cd plugins/prompt-timeline && bun x --bun -p typescript tsc -p .)
-git diff --check
+python3 -I scripts/mods.py check prompt-timeline --base origin/main --types
+python3 -I scripts/test_mods.py
+python3 -I scripts/mods.py check --base origin/main --types
 ```
 
 ### 交互经验
 
 - `prompt-timeline`：会话路径出现时，记录文件不一定已经创建。文件不存在时保持空列表并重试；真正的读取错误要留证据。消息按 ID 寻址，不按预览文本匹配。面板宽度只是请求；用长对话验证点击前目标在视口外、点击后原文进入视口。
 - `status-band`：分别检查实时更新和加载既有会话时的状态。标题和统计数据都不能只看新会话。Git History 首次打开后，切到 Prompt Timeline，再点状态带的 `history`。核对历史内容重新可见，已加载页和展开的提交仍保留；滚动位置单独记录。
-- `prompt-studio`：先读[开发与验收指南](plugins/prompt-studio/DEVELOPMENT.md)，用户用法更新至[中英文插件指南](plugins/prompt-studio/README.zh-CN.md)和仓库双语首页。用合成混合草稿验证选区、原生撤销、编辑面板复制时原稿不变及失焦回车；不要用 `prompt.fill` 覆盖当前草稿；悬停必须在面板关闭、宽窗停靠和窄窗内联时都实测，图片要看到像素，不以工具响应代证。只支持普通启动与宿主原生 Ctrl+G；不要恢复旧终端代理、草稿导出和编辑交接。图片验证须覆盖会话切换、编号复用、晚到解码及拒绝打开未经验证的文件。旧 `image-preview` 的设置迁移、实际安装与新会话运行须分别核对。
+- `prompt-studio`：先读[开发与验收指南](plugins/prompt-studio/DEVELOPMENT.md)，插件作者更新[中文指南](plugins/prompt-studio/README.zh-CN.md)和[英文指南](plugins/prompt-studio/README.md)，集成人同步仓库双语首页。用合成混合草稿验证选区、原生撤销、编辑面板复制时原稿不变及失焦回车；不要用 `prompt.fill` 覆盖当前草稿；悬停必须在面板关闭、宽窗停靠和窄窗内联时都实测，图片要看到像素，不以工具响应代证。只支持普通启动与宿主原生 Ctrl+G；不要恢复旧终端代理、草稿导出和编辑交接。图片验证须覆盖会话切换、编号复用、晚到解码及拒绝打开未经验证的文件。旧 `image-preview` 的设置迁移、实际安装与新会话运行须分别核对。
+- `AbovePrompt` 协作：插件只更新自己的 row 或 pane，不按其他插件 ID 做业务判断，不移动或删除其他插件的 row；相对顺序以宿主实际渲染结果为准，并按 `docs/testing-matrix.md` 做组合验收。
 
 ## 3. 版本检查与发布
 

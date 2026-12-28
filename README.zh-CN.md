@@ -4,15 +4,19 @@
 
 [快速安装](#快速安装) · [更新与卸载](#更新与卸载) · [常见问题](#常见问题) · [参考资料](#参考资料)
 
-五个插件可以独立安装。想找回上次的工作，选 Resume Lens；想在长对话里跳转，选 Prompt Timeline；想在回复后回顾进展、选择下一步，选 Turn Compass。
+按使用场景选插件。每个插件都可以独立安装、配置、升级和卸载。想加入新 mod 或并行维护现有插件？从[开发指南](CONTRIBUTING.md)开始。
 
-| 我想做什么 | 插件与用法 | 安装后从哪里打开 |
-| --- | --- | --- |
-| 恢复前先看最后一轮问答、模型、上下文和涉及的文件 | [Resume Lens · 会话回览](#会话回览) | 输入 `/resume-lens` |
-| 在当前会话里定位某次提问、回复或工具调用 | [Prompt Timeline · 提问时间线](#提问时间线) | 右侧面板或 `/prompt-timeline` |
-| 查看上下文用量、Token、工具活动和 Git 状态 | [Status Band · 状态栏](#状态栏) | 输入框上方自动显示 |
-| 回顾本轮进展、预览下一步建议并填入草稿 | [Turn Compass · 回顾与下一步](#回顾与下一步) | 输入 `/compass demo` 试用 |
-| 全选草稿、编辑长文本和预览图片 | [Prompt Studio · 输入增强](#输入增强) | F6 全选，Ctrl+X 后按 E 编辑 |
+## 产品分组
+
+| 产品组 | 插件与用法 | 适合做什么 | 安装后从哪里打开 |
+| --- | --- | --- | --- |
+| Prompt Composer | [Prompt Studio · 输入增强](#输入增强) | 全选草稿、编辑长文本和预览附件 | F6 全选，Ctrl+X 后按 E 编辑 |
+| Prompt Composer | [Turn Compass · 回顾与下一步](#回顾与下一步) | 回顾本轮进展、按需生成下一步建议并填入草稿 | 输入 `/compass demo` 试用 |
+| Session Cockpit | [Status Band · 状态栏](#状态栏) | 查看上下文用量、Token、工具活动和 Git 状态 | 输入框上方自动显示 |
+| Session Cockpit | [Prompt Timeline · 提问时间线](#提问时间线) | 在当前会话里定位某次提问、回复或工具调用 | 右侧面板或 `/prompt-timeline` |
+| Session History | [Resume Lens · 会话回览](#会话回览) | 搜索历史会话，恢复前预览最后一轮问答、模型、上下文和涉及的文件 | 输入 `/resume-lens` |
+
+产品分组只是文档和安装建议，不是运行时依赖。`turn-compass` 可能把对话摘录发送给独立模型并产生费用；其他插件的常规本地 UI 功能不调用模型。
 
 **适用环境**：支持 mods 的 Claude Code 交互式终端。Prompt Studio、Turn Compass 的终端交互和 Resume Lens 在 Claude Code 2.1.358 上验证，其他两个插件在 2.1.332 上验证。这些是测试版本，不是最低版本要求。
 
@@ -28,45 +32,41 @@
 claude plugin marketplace add shkey/claude-code-mods --scope user
 ```
 
-已经添加过市场的用户不必重复添加。如果找不到新插件，先刷新目录：
+已经添加过市场的用户不必重复添加。若已安装本市场的 Image Preview，刷新前先按[迁移步骤](plugins/prompt-studio/README.zh-CN.md#从-image-preview-迁移)记录原作用域、启用状态和浮窗选项。若用的是 Better Claude 的副本，启用 Studio 前请[停用旧副本](#输入增强)。找不到新插件时刷新目录：
 
 ```sh
 claude plugin marketplace update claude-code-mods
 ```
 
-### 第二步：只安装需要的插件
+### 第二步：按组合安装
 
-**会话回览**
+**输入增强**
+
+```sh
+claude plugin install prompt-studio@claude-code-mods --scope user
+```
+
+**输入增强 + AI 建议**
+
+```sh
+claude plugin install prompt-studio@claude-code-mods --scope user
+claude plugin install turn-compass@claude-code-mods --scope user
+```
+
+**当前会话观测与导航**
+
+```sh
+claude plugin install status-band@claude-code-mods --scope user
+claude plugin install prompt-timeline@claude-code-mods --scope user
+```
+
+**历史会话恢复**
 
 ```sh
 claude plugin install resume-lens@claude-code-mods --scope user
 ```
 
-**提问时间线**
-
-```sh
-claude plugin install prompt-timeline@claude-code-mods --scope user
-```
-
-**状态栏**
-
-```sh
-claude plugin install status-band@claude-code-mods --scope user
-```
-
-**回顾与下一步**
-
-```sh
-claude plugin install turn-compass@claude-code-mods --scope user
-```
-
-**Prompt Studio · 输入增强**
-
-如果已经安装 Better Claude 市场的 Image Preview，先[停用旧副本](#输入增强)，避免两套图片预览同时生效。本市场旧版用户请按[迁移步骤](plugins/prompt-studio/README.zh-CN.md#从-image-preview-迁移)核对安装作用域。
-
-```sh
-claude plugin install prompt-studio@claude-code-mods --scope user
-```
+只想安装一个插件时，运行对应的一行即可。
 
 ### 第三步：重新启动 Claude Code
 
@@ -77,6 +77,8 @@ claude plugin install prompt-studio@claude-code-mods --scope user
 ```text
 /config
 ```
+
+从 Prompt Studio `0.3.3` 起，附件栏不再固定排在 Status Band 前面。同时使用多个插件时，请按附件标签找到预览入口，无需调整安装顺序。
 
 ## 会话回览
 
@@ -241,6 +243,23 @@ claude plugin list --json
 **预览会把会话发送给模型吗？**
 
 Resume Lens 只在本地读取历史记录，不发起模型请求，也不保存搜索索引。凭据遮蔽不能保证隐藏所有个人信息，共享屏幕前请检查可见内容。
+
+## 参与开发
+
+在独立 worktree 中把 `example-mod` 换成自己的插件名。脚手架只创建新插件目录，不改市场、不安装插件；未登记前可以单独跑校验和测试。
+
+```sh
+python3 -I scripts/mods.py new example-mod
+python3 -I scripts/mods.py check example-mod
+```
+
+集成人登记插件并更新双语首页后，用上一份可安装版本作为基准做静态检查，示例假设该基准为 `origin/main`：
+
+```sh
+python3 -I scripts/mods.py check --static --base origin/main
+```
+
+完整流程见[开发指南](CONTRIBUTING.md)、[架构约定](docs/architecture.md)和[组合验收矩阵](docs/testing-matrix.md)。
 
 ## 参考资料
 

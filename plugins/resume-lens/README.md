@@ -101,9 +101,6 @@ claude --plugin-dir ./plugins/resume-lens
 退出开发会话后执行：
 
 ```sh
-claude plugin validate .
-claude plugin validate plugins/resume-lens
-claude plugin test plugins/resume-lens
-(cd plugins/resume-lens && bun x --bun -p typescript tsc -p .)
-git diff --check
+python3 -I scripts/mods.py check resume-lens --types
+git diff --check HEAD
 ```

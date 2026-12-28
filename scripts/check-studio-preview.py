@@ -99,8 +99,14 @@ def run_repl(width, fixture, *, image, mode):
     env.update(PROMPT_STUDIO_PREVIEW='2', PROMPT_STUDIO_EXCERPT='1', PROMPT_STUDIO_EDIT='block')
     sid = history_fixture(fixture, config, project, image) if mode in ('history','resume') else ''
     resume = ['--resume', sid] if mode == 'history' else []
+    mods = ['prompt-studio']
+    if mode == 'combo':
+        mods = ['status-band', 'prompt-studio', 'turn-compass']
+        if width < 100:
+            mods.reverse()
+    plugin_args = [arg for mod in mods for arg in ('--plugin-dir', str(ROOT/'plugins'/mod))]
     c = pexpect.spawn('claude', [*resume,
-        '--strict-mcp-config', '--setting-sources', '', '--plugin-dir', str(ROOT/'plugins/prompt-studio'),
+        '--strict-mcp-config', '--setting-sources', '', *plugin_args,
         '--settings', json.dumps(settings)], cwd=str(project), env=env, dimensions=(32,width),
         encoding='utf-8',codec_errors='replace',timeout=6)
 
@@ -167,6 +173,25 @@ def run_repl(width, fixture, *, image, mode):
             assert 'STUDIO-CHECK' not in page and 'Saveandclose' not in page, page[-260:]
             assert slot in page, page[-260:]
 
+        if mode == 'combo':
+            assert 'SESSION' in ready and 'CONTEXT' in ready, ready[-350:]
+            assert '/compass' in step('/compass demo'), '未识别 Compass 命令'
+            demo = step('\r', 1)
+            assert '示例' in demo and '导出' in demo, demo[-350:]
+            inserted = paste(str(image))
+            assert '[Image#1]' in inserted, inserted[-350:]
+            # 多个插件共用滚动区，不假定标签紧贴某个状态行。只在看到合成图像后点击。
+            for row in range(27, 12, -1):
+                card = step(f'\x1b[<35;4;{row}M', .25)
+                if 'PNG' in card and solid_pixels(last_frame, '255;0;0'):
+                    break
+            else:
+                raise AssertionError(f'{width} 列：未找到可悬停的图片标签：{inserted[-350:]}')
+            step(f'\x1b[<35;65;{row}M', .4)
+            pane = tap(4, row, 1.4)
+            assert 'PNG' in pane and solid_pixels(last_frame, '255;0;0'), pane[-240:]
+            print(f'PASS: {width} 列，状态带、离线候选、附件行共存，第 {row} 行悬停和点击均显示红色像素')
+            return
         if sid:
             if mode == 'resume':
                 assert '/resume' in step('/resume '+sid,1), '未识别恢复命令'
@@ -287,6 +312,9 @@ if __name__ == '__main__':
         if Path(sys.argv[3]).read_bytes() != expected.encode():
             sys.exit(1)
         print('STUDIO-CHECK-OK',flush=True)
+    elif sys.argv[1:] == ['--combo']:
+        for width in (164, 86):
+            mixed(width, 'combo')
     elif sys.argv[1:] == ['--buffer']:
         exercise(164,mode='buffer')
     elif sys.argv[1:] == ['--long-path']:
@@ -299,7 +327,7 @@ if __name__ == '__main__':
     else:
         args = sys.argv[1:]
         if args and args not in (['--mixed'],['--hover'],['--triple'],['--photo']):
-            sys.exit('Usage: check-studio-preview.py [--buffer | --mixed | --hover | --triple | --photo | --long-path | --history | --switch-image]')
+            sys.exit('Usage: check-studio-preview.py [--combo | --buffer | --mixed | --hover | --triple | --photo | --long-path | --history | --switch-image]')
         for cols in (164,86):
             for mode in (args[0][2:],) if args else ('hover','mixed','single','triple','photo'):
                 if mode in ('hover','mixed','photo'):

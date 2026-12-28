@@ -132,9 +132,6 @@ claude --plugin-dir ./plugins/turn-compass
 开发会话退出后，从仓库根目录检查：
 
 ```sh
-claude plugin validate .
-claude plugin validate plugins/turn-compass
-claude plugin test plugins/turn-compass
-(cd plugins/turn-compass && bun x --bun -p typescript tsc -p .)
-git diff --check
+python3 -I scripts/mods.py check turn-compass --types
+git diff --check HEAD
 ```

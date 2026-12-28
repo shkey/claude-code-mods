@@ -189,17 +189,18 @@ const reply = ($: Engine, requestId: string, onScreen: Shown, viewport = SCREEN)
 const point = (ui: { pointer: (event: { type: 'enter' | 'leave'; x: number; y: number; in?: string }) => Promise<void> }, chip: string, type: 'enter' | 'leave' = 'enter') =>
   ui.pointer({ type, x: 0, y: 0, in: chip })
 
-test('puts the image row immediately above status-band without moving unrelated rows', async ($, on) => {
-  let order: string[] = []
+test('does not rewrite the host AbovePrompt row order', async ($, on) => {
+  const hostOrder = ['first', 'status-band', 'other', 'prompt-studio', 'last']
+  let renderedOrder: string[] = []
   on('ui.render', { component: 'AbovePromptList' }, ($, e) => {
-    order = e.props.rows.map(row => row.plugin)
+    renderedOrder = e.props.rows.map(row => row.plugin)
     return $.ui.resolve(e).Box({})
   })
   await $.ui.mount({
     plugin: 'prompt-studio', surface: 'terminal', component: 'AbovePromptList',
-    props: { ...BAND, rows: ['first', 'status-band', 'other', 'prompt-studio', 'last'].map(plugin => ({ plugin, tree: { type: 'engine', ref: 0 } })) }
+    props: { ...BAND, rows: hostOrder.map(plugin => ({ plugin, tree: { type: 'engine', ref: 0 } })) }
   })
-  expect(order).toEqual(['first', 'prompt-studio', 'status-band', 'other', 'last'])
+  expect(renderedOrder).toEqual(hostOrder)
 })
 
 test('reads a BMP bottom-up into RGBA, top row first', () => {

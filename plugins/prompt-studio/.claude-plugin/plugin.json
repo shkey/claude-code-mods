@@ -1,6 +1,6 @@
 {
   "name": "prompt-studio",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Select drafts, inspect pasted text and preview images in Claude Code.",
   "author": { "name": "shkey" },
   "license": "MIT",
