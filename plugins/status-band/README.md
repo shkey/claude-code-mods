@@ -56,6 +56,8 @@ SESSION stays at the top of the band, even before the title or Recap arrives. IN
 
 A row with no activity (such as TOOLS or AGENTS) is left out. CONTEXT and TOKENS keep their core fields visible when measurements are missing: `—` means unavailable, not zero. Once a request timing sample exists, SPEED keeps its four fields visible. The p50 group retains its existing width and sample-count requirements.
 
+On narrow terminals, each row reserves one line and gives its body only the columns left after the rail, label and toggle marker. Long summaries, including TOKENS, end in an ellipsis instead of pushing the following row down. Detail lines use the same body width, so expanded sections stay aligned with their parent row.
+
 SESSION resolves titles from the current transcript independently of request counters. On startup or transcript change it can look back beyond the regular tail; a manual title takes precedence. SESSION omits Recap if the transcript has none. It reads existing records and never runs a model request to generate one. The manual `/recap` command output is not tracked. During idle, the band checks transcript metadata every five seconds and reads at most the last 512 KiB when it changes.
 
 INFO shows the model name inside a Claude Code Router (CCR) route, including numbered variants such as `claude-ccr2-h…`. It decodes one layer of UTF-8 hex for display only. Invalid encoding, control or formatting characters, or an empty name leave the usual route label in place. The original ID still identifies requests and usage; the label does not confirm which backend served a request.

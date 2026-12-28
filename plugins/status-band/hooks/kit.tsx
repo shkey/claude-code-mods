@@ -70,9 +70,12 @@ export const plain = (ui: Ui, text: string, key: string, color?: Color, isBold =
   )
 }
 
+/** The width left to a row body after its rail, label and toggle marker. */
+export const bodyWidth = (columns: number): number => Math.max(1, columns - GUTTER)
+
 /** Items one after the other in a truncating line, apart by `sep` (a dim dot by default). */
 export const line = (ui: Ui, items: readonly unknown[], sep = '  ·  ') => {
-  const { Text } = ui
+  const { Box, Text } = ui
   const out: unknown[] = []
 
   items.forEach((item, i) => {
@@ -80,7 +83,11 @@ export const line = (ui: Ui, items: readonly unknown[], sep = '  ·  ') => {
     out.push(item)
   })
 
-  return <Text wrap="truncate-end">{out as RenderChildren}</Text>
+  return (
+    <Box flexGrow={1} flexShrink={1} minWidth={0}>
+      <Text wrap="truncate-end" maxLines={1}>{out as RenderChildren}</Text>
+    </Box>
+  )
 }
 
 /** The thin-line gauge of the cockpit: a heavy stroke up to a knob, a light stroke after it. */
@@ -102,38 +109,44 @@ export type Toggle = { isOpen: boolean; onPress: () => unknown }
  * One instrument row: a rail and an upper-case label in the row's hue, then the body. With a `toggle` the
  * label is a button that opens and closes the detail lines under the row, and its arrow says which.
  */
-export const row = (ui: Ui, hue: Color, label: string, body: unknown, key: string, toggle?: Toggle) => {
+export const row = (ui: Ui, hue: Color, label: string, body: unknown, key: string, columns: number, toggle?: Toggle) => {
   const { Box, Button, Text } = ui
   const name = label.toUpperCase().slice(0, LABEL_WIDTH).padEnd(LABEL_WIDTH)
   const mark = toggle === undefined ? '  ' : (toggle.isOpen ? '▾' : '▸') + ' '
   const head = <Text color={hue}>{'▍ ' + name + mark}</Text>
 
   return (
-    <Box key={key}>
-      {toggle === undefined ? (
-        head
-      ) : (
-        <Button key={key + '-toggle'} plain onPress={toggle.onPress}>
-          {head}
-        </Button>
-      )}
-      {body as RenderChildren}
+    <Box key={key} width="100%" height={1} flexDirection="row" overflow="hidden">
+      <Box width={GUTTER} flexShrink={0}>
+        {toggle === undefined ? (
+          head
+        ) : (
+          <Button key={key + '-toggle'} plain onPress={toggle.onPress}>
+            {head}
+          </Button>
+        )}
+      </Box>
+      <Box width={bodyWidth(columns)} flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+        {body as RenderChildren}
+      </Box>
     </Box>
   )
 }
 
 /** Lines under a row, led by a thin rail in the row's hue. */
-export const detail = (ui: Ui, hue: Color, lines: readonly unknown[], key: string) => {
+export const detail = (ui: Ui, hue: Color, lines: readonly unknown[], key: string, columns: number) => {
   const { Box, Text } = ui
 
   return (
     <Box key={key} flexDirection="column">
       {lines.map((l, i) => (
-        <Box key={key + i}>
-          <Text color={hue} dimColor>
-            {'▏' + ' '.repeat(GUTTER - 1)}
-          </Text>
-          {l as RenderChildren}
+        <Box key={key + i} width="100%" height={1} flexDirection="row" overflow="hidden">
+          <Box width={GUTTER} flexShrink={0}>
+            <Text color={hue} dimColor>{'▏' + ' '.repeat(GUTTER - 1)}</Text>
+          </Box>
+          <Box width={bodyWidth(columns)} flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+            {l as RenderChildren}
+          </Box>
         </Box>
       ))}
     </Box>
@@ -146,7 +159,7 @@ export const action = (ui: Ui, label: string, onPress: () => unknown, key: strin
 
   return (
     <Button key={key} plain onPress={onPress}>
-      <Text color={color}>{' [' + label + ']'}</Text>
+      <Text color={color}>{'[' + label + ']'}</Text>
     </Button>
   )
 }
