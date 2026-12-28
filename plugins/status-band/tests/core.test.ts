@@ -407,6 +407,19 @@ test('the request scan finds each request, its first block, its time and the set
   expect(acc.meta).toEqual({ at: 30_000, effort: 'high', thinking: true, cacheTtl: '1h' })
 })
 
+test('CCR labels use the embedded model, without either provider or window suffix', () => {
+  // route/gpt-6.3-astra and example/deepseek-v4.1-flash[1m]
+  expect(modelLabel('anthropic/claude-ccr-h726f7574652f6770742d362e332d6173747261[1m]')).toBe('GPT-6.3 Astra')
+  expect(modelLabel('ccr-h6578616d706c652f646565707365656b2d76342e312d666c6173685b316d5d')).toBe('DeepSeek V4.1 Flash')
+  expect(modelLabel('claude-ccr-h636C617564652D736F6E6E65742D352D35')).toBe('Sonnet 5.5')
+})
+
+test('malformed CCR labels never display partial names or terminal controls', () => {
+  for (const id of ['ccr-h', 'ccr-h61f', 'ccr-h61zz', 'ccr-h611b', 'ccr-h612f', 'ccr-hff']) {
+    expect(modelLabel('claude-' + id)).toBe(id)
+  }
+})
+
 test('model names of other makers read well too', () => {
   expect(modelLabel('gpt-6.2-sol[1m]')).toBe('GPT-6.2 Sol')
   expect(modelLabel('llm-api/deepseek-v4.1-flash[1m]')).toBe('DeepSeek V4.1 Flash')
