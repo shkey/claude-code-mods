@@ -126,13 +126,37 @@ const ACRONYMS = new Set(['gpt', 'glm', 'llm', 'api'])
 
 const capital = (w: string): string => (ACRONYMS.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))
 
+const modelName = (id: string): string => id.slice(id.lastIndexOf('/') + 1).replace(/\[[^\]]*\]$/, '')
+
+// 仅在显示时解开一层 CCR 路由。编号用于区分同名路由。
+const unwrapCcr = (name: string): string => {
+  const hex = /^(?:claude-)?ccr\d*-h([0-9a-f]+)$/i.exec(name)?.[1]
+  if (!hex || hex.length % 2 !== 0) return name
+
+  // 宿主的 TextDecoder 不支持 fatal；按字节转义后严格解析 UTF-8。
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(hex.replace(/../g, '%$&'))
+  } catch (error) {
+    if (error instanceof URIError) return name
+    throw error
+  }
+
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(decoded)) return name
+  return modelName(decoded.trim()).trim() || name
+}
+
 /**
  * `example-provider/claude-sonnet-5-5` becomes `Sonnet 5.5`, `gpt-6.2-sol[1m]` becomes `GPT-6.2 Sol`,
  * `deepseek-v4.1-flash[1m]` becomes `DeepSeek V4.1 Flash`; the provider and a `[1m]` window suffix are dropped,
  * and a name of another shape is shown as it came.
  */
 export const modelLabel = (model: string): string => {
-  const bare = (model.includes('/') ? (model.split('/').pop() as string) : model).replace(/\[[^\]]*\]$/, '')
+  const name = modelName(model)
+  return formatModelName(unwrapCcr(name)) || formatModelName(name)
+}
+
+const formatModelName = (bare: string): string => {
   const c = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?$/.exec(bare)
 
   if (c) return capital(c[1] as string) + ' ' + c[2] + '.' + c[3]

@@ -407,6 +407,42 @@ test('the request scan finds each request, its first block, its time and the set
   expect(acc.meta).toEqual({ at: 30_000, effort: 'high', thinking: true, cacheTtl: '1h' })
 })
 
+test('CCR labels use the embedded model, without either provider or window suffix', () => {
+  // route/gpt-6.3-astra and example/deepseek-v4.1-flash[1m]
+  expect(modelLabel('anthropic/claude-ccr-h726f7574652f6770742d362e332d6173747261[1m]')).toBe('GPT-6.3 Astra')
+  expect(modelLabel('ccr-h6578616d706c652f646565707365656b2d76342e312d666c6173685b316d5d')).toBe('DeepSeek V4.1 Flash')
+  expect(modelLabel('claude-ccr-h636C617564652D736F6E6E65742D352D35')).toBe('Sonnet 5.5')
+})
+
+test('numbered CCR routes are case-insensitive and unwrap only once', () => {
+  expect(modelLabel('anthropic/CLAUDE-CCR12-H6B33[1m]')).toBe('k3')
+  expect(modelLabel('ccr-h6363722d683631')).toBe('ccr-h61')
+})
+
+test('CCR preserves spaces and UTF-8 in readable names', () => {
+  expect(modelLabel('ccr-h726f7574652f474c4d20352e3320566973696f6e')).toBe('GLM 5.3 Vision')
+  expect(modelLabel('ccr-he69c8de58aa12fe6a8a1e59e8b20e794b2')).toBe('模型 甲')
+})
+
+test('CCR never turns an encoded route into a blank label', () => {
+  // claude-、仅有空格的路径尾段、仅有窗口后缀的路径尾段
+  for (const hex of ['636c617564652d', '612f2020', '612f5b316d5d']) {
+    expect(modelLabel(`anthropic/claude-ccr-h${hex}[1m]`)).toBe(`ccr-h${hex}`)
+  }
+})
+
+test('CCR rejects invalid UTF-8, terminal controls, bidi overrides and line separators before trimming', () => {
+  for (const hex of ['61c3', 'c0af', '6100', '610a', '617f', '61c28562', '61e280ae62', '61e280a862', '61e2808b62']) {
+    expect(modelLabel(`ccr-h${hex}`)).toBe(`ccr-h${hex}`)
+  }
+})
+
+test('malformed CCR labels never display partial names or terminal controls', () => {
+  for (const id of ['ccr-h', 'ccr-h61f', 'ccr-h61zz', 'ccr-h611b', 'ccr-h612f', 'ccr-hff']) {
+    expect(modelLabel('claude-' + id)).toBe(id)
+  }
+})
+
 test('model names of other makers read well too', () => {
   expect(modelLabel('gpt-6.2-sol[1m]')).toBe('GPT-6.2 Sol')
   expect(modelLabel('llm-api/deepseek-v4.1-flash[1m]')).toBe('DeepSeek V4.1 Flash')

@@ -640,6 +640,24 @@ test('keeps metric placeholders for missing measurements without inventing zero 
   await ui.unmount()
 })
 
+test('INFO renders the CCR label but forwards the original model ID', async ($, on) => {
+  world(on)
+  const route = 'anthropic/claude-ccr2-h726f7574652f474c4d20352e3320566973696f6e[1m]'
+  let forwarded = ''
+  on('turn.step', async function* (_, e) {
+    forwarded = e.model
+    yield { kind: 'stop' as const, stopReason: 'end_turn' as const, usage: USAGE_OF }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: USAGE_OF }
+  })
+  await $.session.start(START)
+  const ui = await mount($)
+  await drain($.turn.step({ ...STEP, model: route }))
+  expect(forwarded).toBe(route)
+  expect(await has(ui, /GLM 5\.3 Vision/)).toBe(true)
+  expect(await has(ui, /ccr2-h/)).toBe(false)
+  await ui.unmount()
+})
+
 test('a zero-usage response leaves the last measured context input available', async ($, on) => {
   world(on, { missingContext: true })
   let input = 92_013
