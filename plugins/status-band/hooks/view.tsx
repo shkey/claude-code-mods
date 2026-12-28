@@ -191,7 +191,7 @@ const stateRow = (c: Ctx) => {
   }
   items.push(dim(ui, s.identity.version === '' ? 'version —' : 'v' + s.identity.version, 'version'))
 
-  return row(ui, ROW_HUE.state, 'info', line(ui, items), 'r-state')
+  return row(ui, ROW_HUE.state, 'info', line(ui, items), 'r-state', s.columns)
 }
 
 const gitRow = (c: Ctx) => {
@@ -225,7 +225,7 @@ const gitRow = (c: Ctx) => {
   if (g.subject !== '') items.push(dim(ui, g.subject + (g.age !== '' ? ' · ' + g.age : ''), 'subject'))
 
   // Gaps, not dots: the branch, the changes and the arrows read as one cluster.
-  return row(ui, tone, 'git', <Box>{action(ui, 'history', act.openGitHistory, 'git-history')}<Text>{'  '}</Text>{line(ui, items, '  ')}</Box>, 'r-git')
+  return row(ui, tone, 'git', <Box flexDirection="row" width="100%" overflow="hidden">{action(ui, 'history', act.openGitHistory, 'git-history')}<Text>{'  '}</Text>{line(ui, items, '  ')}</Box>, 'r-git', s.columns)
 }
 
 const contextRow = (c: Ctx) => {
@@ -288,7 +288,7 @@ const contextRow = (c: Ctx) => {
   items.push(kv(ui, 'up', m.startedAt > 0 ? fmtDur(Math.max(0, s.now - m.startedAt)) : '—', m.startedAt > 0 ? undefined : 'inactive', 'up', false, ACCENT.teal))
   items.push(kv(ui, 'api', apiMs > 0 ? fmtDur(apiMs) : '—', apiMs > 0 ? undefined : 'inactive', 'api', false, ACCENT.blue))
 
-  return items.length > 0 ? row(ui, ROW_HUE.context, 'context', line(ui, items, '   '), 'r-context') : null
+  return items.length > 0 ? row(ui, ROW_HUE.context, 'context', line(ui, items, '   '), 'r-context', s.columns) : null
 }
 
 const tokensRow = (c: Ctx, wide: boolean) => {
@@ -335,7 +335,7 @@ const tokensRow = (c: Ctx, wide: boolean) => {
     items.push(nums(ui, 'agents', [['in', fmtTok(s.agents.input), ACCENT.cyan], ['out', fmtTok(s.agents.output), ACCENT.pink]], 'agents', ' · ' + s.agents.reqs + ' req', ACCENT.slate))
   }
 
-  return items.length > 0 ? row(ui, tone, 'tokens', line(ui, items), 'r-tokens') : null
+  return items.length > 0 ? row(ui, tone, 'tokens', line(ui, items), 'r-tokens', s.columns) : null
 }
 
 const speedRow = (c: Ctx, wide: boolean) => {
@@ -368,7 +368,7 @@ const speedRow = (c: Ctx, wide: boolean) => {
     items.push(dim(ui, 'p50×' + rec.length + '  ' + parts.join('  '), 'p50'))
   }
 
-  return row(ui, tone, 'speed', line(ui, items), 'r-speed')
+  return row(ui, tone, 'speed', line(ui, items), 'r-speed', s.columns)
 }
 
 const callLine = (c: Ctx, call: CallEntry, color: Color | undefined) => {
@@ -404,16 +404,16 @@ const toolsRows = (c: Ctx): unknown[] => {
     items.push(<Text key={name}><Text color={colors.get(name)}>{foldTool(name)}</Text><Text>{'×' + n}</Text></Text>)
   }
   const toggle = { isOpen: s.prefs.open.tools, onPress: () => act.toggle('tools') }
-  const out: unknown[] = [row(ui, tone, 'tools', <Box>{ranked.length > 5 && action(ui, `all ${ranked.length} types`, toggle.onPress, 'all-tool-types')}{ranked.length > 5 && <Text>{'  '}</Text>}{line(ui, items)}</Box>, 'r-tools', toggle)]
+  const out: unknown[] = [row(ui, tone, 'tools', <Box flexDirection="row" width="100%" overflow="hidden">{ranked.length > 5 && action(ui, `all ${ranked.length} types`, toggle.onPress, 'all-tool-types')}{ranked.length > 5 && <Text>{'  '}</Text>}{line(ui, items)}</Box>, 'r-tools', s.columns, toggle)]
 
   if (toggle.isOpen) {
     if (ranked.length > 5 || recent.length === 0) {
       out.push(detail(ui, tone, [dim(ui, 'Tool types', 'tool-types-heading'), ...ranked.map(([name, n]) =>
-        <Text key={name} wrap="truncate-end"><Text color={colors.get(name)}>{name}</Text><Text>{'×' + n}</Text></Text>
-      )], 'd-tool-types'))
+        <Text key={name} wrap="truncate-end" maxLines={1}><Text color={colors.get(name)}>{name}</Text><Text>{'×' + n}</Text></Text>
+      )], 'd-tool-types', s.columns))
     }
     if (recent.length > 0) out.push(detail(ui, tone, [dim(ui, 'Recent calls', 'recent-calls-heading'),
-      ...recent.map(call => callLine(c, call, colors.get(call.name)))], 'd-tools'))
+      ...recent.map(call => callLine(c, call, colors.get(call.name)))], 'd-tools', s.columns))
   }
 
   return out
@@ -433,7 +433,7 @@ const filesRows = (c: Ctx): unknown[] => {
     counted(c, '◉', read, 'read', undefined, 'read'),
     dim(ui, recent.join('  '), 'recent'),
   ]
-  const out: unknown[] = [row(ui, tone, 'files', line(ui, items), 'r-files', { isOpen: s.prefs.open.files, onPress: () => act.toggle('files') })]
+  const out: unknown[] = [row(ui, tone, 'files', line(ui, items), 'r-files', s.columns, { isOpen: s.prefs.open.files, onPress: () => act.toggle('files') })]
 
   if (s.prefs.open.files) {
     const { Text } = ui
@@ -448,7 +448,7 @@ const filesRows = (c: Ctx): unknown[] => {
         </Text>
       ))
 
-    out.push(detail(ui, tone, lines, 'd-files'))
+    out.push(detail(ui, tone, lines, 'd-files', s.columns))
   }
 
   return out
@@ -466,7 +466,7 @@ const gateRows = (c: Ctx): unknown[] => {
     counted(c, '?', g.ask, 'asked', WARN, 'ask'),
     counted(c, '✗', g.deny, 'denied', BAD, 'deny'),
   ]
-  const out: unknown[] = [row(ui, tone, 'gate', line(ui, items), 'r-gate', { isOpen: s.prefs.open.gate, onPress: () => act.toggle('gate') })]
+  const out: unknown[] = [row(ui, tone, 'gate', line(ui, items), 'r-gate', s.columns, { isOpen: s.prefs.open.gate, onPress: () => act.toggle('gate') })]
 
   if (s.prefs.open.gate) {
     const { Text } = ui
@@ -486,7 +486,7 @@ const gateRows = (c: Ctx): unknown[] => {
         )
       })
 
-    out.push(detail(ui, tone, lines, 'd-gate'))
+    out.push(detail(ui, tone, lines, 'd-gate', s.columns))
   }
 
   return out
@@ -513,18 +513,22 @@ const agentLines = (c: Ctx): unknown[] => {
     const isOpen = s.prefs.agentOpen.includes(a.id)
 
     lines.push(
-      <Box key={'a-' + a.id}>
+      <Box key={'a-' + a.id} flexDirection="row" height={1} overflow="hidden">
         <Button key={'a-name-' + a.id} plain onPress={() => act.toggleAgent(a.id)}>
           <Text color={color}>{glyph + ' '}</Text>
           <Text color={tone} bold>{a.type}</Text>
           <Text dimColor>{(a.model !== null ? ' [' + a.model + ']' : '') + (isOpen ? ' ▾' : ' ▸')}</Text>
         </Button>
-        <Text wrap="truncate-end">
-          <Text dimColor>{a.label !== '' ? '  ' + a.label.slice(0, 32) : ''}</Text>
-          <Text>{cmd !== '' ? '  · ' + cmd : ''}</Text>
-          <Text dimColor>{stats.length > 0 ? '  · ' + stats.join(' · ') : ''}</Text>
-        </Text>
+        <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+          <Text wrap="truncate-end" maxLines={1}>
+            <Text dimColor>{a.label !== '' ? '  ' + a.label.slice(0, 32) : ''}</Text>
+            <Text>{cmd !== '' ? '  · ' + cmd : ''}</Text>
+            <Text dimColor>{stats.length > 0 ? '  · ' + stats.join(' · ') : ''}</Text>
+          </Text>
+        </Box>
+        <Text>{' '}</Text>
         {s.viewAgent === a.id ? action(ui, 'main', () => act.viewAgent(null), 'a-main-' + a.id) : action(ui, 'view', () => act.viewAgent(a.id), 'a-view-' + a.id)}
+        {live && t?.turnId != null ? <Text>{' '}</Text> : null}
         {live && t?.turnId != null ? action(ui, 'stop', () => act.stopAgent(a.id), 'a-stop-' + a.id, BAD) : null}
       </Box>,
     )
@@ -533,7 +537,7 @@ const agentLines = (c: Ctx): unknown[] => {
         const rg = glyphOf(r.status)
 
         lines.push(
-          <Text key={'a-' + a.id + '-r' + i} wrap="truncate-end">
+          <Text key={'a-' + a.id + '-r' + i} wrap="truncate-end" maxLines={1}>
             <Text dimColor>{'    '}</Text>
             <Text color={rg.color}>{rg.glyph + ' '}</Text>
             <Text dimColor>{cmdOf(r.name, r.target)}</Text>
@@ -573,9 +577,9 @@ const agentsRows = (c: Ctx): unknown[] => {
     }
   }
 
-  const out: unknown[] = [row(ui, tone, 'agents', line(ui, items), 'r-agents', { isOpen: s.prefs.open.agents, onPress: () => act.toggle('agents') })]
+  const out: unknown[] = [row(ui, tone, 'agents', line(ui, items), 'r-agents', s.columns, { isOpen: s.prefs.open.agents, onPress: () => act.toggle('agents') })]
 
-  if (s.prefs.open.agents) out.push(detail(ui, tone, agentLines(c), 'd-agents'))
+  if (s.prefs.open.agents) out.push(detail(ui, tone, agentLines(c), 'd-agents', s.columns))
 
   return out
 }
@@ -590,27 +594,27 @@ const todoRow = (c: Ctx) => {
   const { Text } = ui
   const body =
     active !== undefined ? (
-      <Text wrap="truncate-end">
+      <Text wrap="truncate-end" maxLines={1}>
         <Text color={WARN}>{'▸ '}</Text>
         <Text>{active.content.slice(0, 60)}</Text>
         <Text dimColor>{' (' + done + '/' + s.todos.length + ')'}</Text>
       </Text>
     ) : done === s.todos.length ? (
-      <Text color={OK}>{'✓ all done (' + done + '/' + s.todos.length + ')'}</Text>
+      <Text wrap="truncate-end" maxLines={1} color={OK}>{'✓ all done (' + done + '/' + s.todos.length + ')'}</Text>
     ) : (
-      <Text dimColor>{done + '/' + s.todos.length + ' done, none in progress'}</Text>
+      <Text wrap="truncate-end" maxLines={1} dimColor>{done + '/' + s.todos.length + ' done, none in progress'}</Text>
     )
 
-  return row(ui, ROW_HUE.todo, 'todo', body, 'r-todo')
+  return row(ui, ROW_HUE.todo, 'todo', body, 'r-todo', s.columns)
 }
 
-const sessionRow = (ui: Ui, identity: Identity) => {
+const sessionRow = (ui: Ui, identity: Identity, columns: number) => {
   const title = titleOf(identity)
 
   const items = [plain(ui, title || 'Untitled', 'title', undefined, true)]
   if (identity.recap !== '') items.push(kv(ui, 'Recap', identity.recap))
 
-  return row(ui, ROW_HUE.git, 'session', line(ui, items), 'r-session')
+  return row(ui, ROW_HUE.git, 'session', line(ui, items), 'r-session', columns)
 }
 
 /** A pinned session row followed by the rows in the person's chosen order. */
@@ -631,5 +635,5 @@ export const buildRows = (ui: Ui, s: Snap, act: Actions): unknown[] => {
     git: () => one(gitRow(c)),
   }
 
-  return [sessionRow(ui, s.identity), ...visibleOrder(s.prefs).flatMap(id => rows[id]())]
+  return [sessionRow(ui, s.identity, s.columns), ...visibleOrder(s.prefs).flatMap(id => rows[id]())]
 }

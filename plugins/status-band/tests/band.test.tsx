@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { EngineInterface, Hook, On } from 'claude-code'
+import { bodyWidth, GUTTER } from '../hooks/kit'
 import { register } from '../hooks/register'
 
 const BAND = {
@@ -511,6 +512,69 @@ const rowKeys = (tree: any): string[] => {
 }
 
 const run = ($: any, args: string) => $.command.run({ ...RUN, command: 'status-band', args })
+
+const findKey = (tree: any, key: string): any => {
+  if (tree === null || typeof tree !== 'object') return undefined
+  if (tree.props?.key === key) return tree
+
+  for (const child of tree.children ?? []) {
+    const found = findKey(child, key)
+    if (found !== undefined) return found
+  }
+
+  return undefined
+}
+
+const findAll = (tree: any, predicate: (node: any) => boolean): any[] => {
+  if (tree === null || typeof tree !== 'object') return []
+  const own = predicate(tree) ? [tree] : []
+
+  return own.concat((tree.children ?? []).flatMap((child: any) => findAll(child, predicate)))
+}
+
+test('narrow rows reserve one line and constrain their body to the remaining width', async ($, on) => {
+  world(on)
+  model(on)
+  await $.session.start(START)
+  await drain($.turn.step(STEP))
+
+  for (const columns of [48, 80, 120]) {
+    const ui = await mount($, { props: { ...BAND.props, bodyColumns: columns } })
+    const drawn = await ui.drawn()
+    const rows = findAll(drawn, node => node.type === 'Box' && typeof node.props?.key === 'string' && /^r-/.test(node.props.key))
+    const width = bodyWidth(columns)
+
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) {
+      expect(row.props.height).toBe(1)
+      expect(row.props.width).toBe('100%')
+      expect(row.children.some((child: any) => child?.type === 'Box' && child.props?.width === GUTTER)).toBe(true)
+      expect(row.children.some((child: any) => child?.type === 'Box' && child.props?.width === width)).toBe(true)
+    }
+
+    const tokenLine = findAll(drawn, node => node.type === 'Text' && node.props?.wrap === 'truncate-end' && node.props?.maxLines === 1)
+    expect(tokenLine.length).toBeGreaterThan(0)
+    await ui.unmount()
+  }
+})
+
+test('expanded detail lines use the same remaining-width constraint', async ($, on) => {
+  world(on)
+  on('tool.call', () => ({ result: 'ok' }))
+  await $.session.start(START)
+  await $.tool.call({ tool: 'Bash', command: 'echo narrow detail' } as never)
+  await run($, 'expand')
+
+  const columns = 48
+  const ui = await mount($, { props: { ...BAND.props, bodyColumns: columns } })
+  const drawn = await ui.drawn()
+  const detail = findKey(drawn, 'd-tools')
+  const width = bodyWidth(columns)
+
+  expect(detail).toBeDefined()
+  expect(findAll(detail, node => node.type === 'Box' && node.props?.width === width).length).toBeGreaterThan(0)
+  await ui.unmount()
+})
 
 test('rows draw in the saved order: git last as shipped, and /status-band order moves them', async ($, on) => {
   world(on)
