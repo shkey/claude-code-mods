@@ -1,11 +1,11 @@
 import type { Elements, EngineInterface as Engine, EventOf, PromptBox, Register, RenderElement } from 'claude-code'
-import { hoverImage, inspectImage, openableImages, openImage, smallImage, trackEdit } from './images'
+import { hasDesktop, hoverImage, inspectImage, openableImages, openImage, smallImage, trackEdit } from './images'
 import { blocks, capture, LIMIT, opaque, plain, planEdit, titleOf } from './draft'
 import type { Block } from './draft'
 
 const ID = 'prompt-studio'
 type Surface<C> = Extract<EventOf['ui.render'], { surface: 'terminal'; component: C }>
-type Editor = { scrolled?: boolean; inline?: boolean; preview?: Block; image?: number; base: PromptBox; value: string; find: string; replacement: string; error: string; copying: boolean; version: number }
+type Editor = { scrolled?: boolean; inline?: boolean; preview?: Block; image?: number; base: PromptBox; value: string; find: string; replacement: string; error: string; copying: boolean; copied?: string; version: number }
 const help = 'Ctrl+G · Edit original text in your external editor'
 function draw ($: Engine) { $.ui.invalidate('ui.render') }
 
@@ -30,7 +30,7 @@ export function reset () {
 }
 export function observe ($: Engine, text: string) {
   if (last === text) return
-  const before = items.length > 0 || !!selected || (!!last && options.toolbar === true)
+  const before = !!editor || items.length > 0 || !!selected || (!!last && options.toolbar === true)
   ++revision; ++paintId
   selected = undefined; page = 0
   if (hover) void setHover($).catch(() => $.ui.log('Prompt Studio: hover cleanup failed',{to:'debug'}))
@@ -57,7 +57,12 @@ async function cancel ($: Engine) {
   if (old) { await $.prompt.paint({text: old.text, decorations: []}); draw($) }
 }
 async function select ($: Engine) {
+  // 首次读取也可能跨过编辑、取消或会话切换，不能只在绘制后检查。
+  const request = ++paintId
+  if (editor && await showing($)) { $.ui.toast('Esc closes the editor'); return }
+  if (request !== paintId) return
   const box = await $.prompt.read()
+  if (request !== paintId) return
   if (!box.text || box.text.length > LIMIT) { $.ui.toast(box.text ? help : 'Empty draft'); return }
   observe($,box.text)
   const token = ++paintId
@@ -85,6 +90,9 @@ function expanded (text: string) {
 async function showing ($: Engine) {
   return (await $.ui.panes()).some(p => p.id === ID && p.isShown)
 }
+function needsCopy (b: Editor) {
+  return plain(b.base.text) && b.value !== b.base.text && b.value !== b.copied
+}
 let opening = false
 let reseating: Editor | undefined
 async function open ($: Engine, preview?: Block) {
@@ -102,7 +110,7 @@ async function open ($: Engine, preview?: Block) {
       $.ui.toast('Draft changed · click the text again'); return
     }
     // 保留未复制的本地编辑，不把它写回宿主。
-    const dirty = previous && plain(previous.base.text) && previous.value !== previous.base.text
+    const dirty = previous && needsCopy(previous)
     if (!previous || (!dirty && (previous.base.text !== base.text || previous.version !== revision))) {
       editor = {base, value: expanded(base.text) ?? '', find:'', replacement:'', error:'', copying:false, version:revision}
     }
@@ -138,7 +146,9 @@ async function copyEdits ($: Engine, b: Editor, value: string) {
   b.copying = true
   try {
     const result = await $.ui.copy({text:value,surface:'terminal'})
-    b.error = result.isCopied ? 'Sent to clipboard · draft unchanged' : `Copy failed: ${result.reason} · edits kept here`
+    if (result.isCopied) b.copied = value
+    b.error = !result.isCopied ? `Copy failed: ${result.reason} · edits kept here`
+      : b.value === value ? 'Sent to clipboard · draft unchanged' : 'Earlier copy sent · newer edits kept here'
   } catch { b.error = 'Copy failed · edits kept here' }
   finally { b.copying = false; draw($) }
 }
@@ -192,32 +202,41 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
   const compact = e.props.bodyColumns < 52
   const canOpen = images && b.base.text.includes('[Image #') ? await openableImages($) : undefined
   if (b !== editor) return <Text dimColor>Reopen Prompt Studio to refresh.</Text>
-  const close = () => $.ui.close({id:ID})
-  const viewImage = (id:number) => { if (b === editor) return openImage($,id) }
+  const close = () => { if (b === editor) return $.ui.close({id:ID}) }
+  const current = () => b === editor && b.version === revision
+  const viewImage = (id:number) => { if (current()) return openImage($,id) }
+  const refresh = () => <Button key="refresh" plain onPress={() => {
+    if (b === editor && !needsCopy(b)) return open($)
+  }}>Refresh</Button>
+  const changed = () => <Box flexDirection="column">
+    <Text color="warning">Draft changed · refresh to see the current draft</Text>
+    <Box columnGap={1}>{refresh()}<Button key="cancel" plain onPress={close}>Close</Button></Box>
+  </Box>
+  if (!current() && !plain(b.base.text)) return changed()
   if (b.preview) {
     const item = b.preview
-    const stale = b.version !== revision
     const index = items.indexOf(item)
-    const multiple = !stale && items.length > 1 && index >= 0
+    const multiple = items.length > 1 && index >= 0
     // 标题宽度不随附件类型变化，连续点击箭头时不必左右挪动鼠标。
     const title = titleOf(item)
     const titleWidth = multiple ? items.reduce((w,i) => Math.max(w,titleOf(i).length),0) : 0
-    const raw = stale || item.kind !== 'text' ? undefined : originals.get(item.label)
-    const move = (delta:number) => open($,items[(index+delta+items.length)%items.length]!)
-    const picture = !stale && item.kind === 'image' && await inspectImage($,$.ui.resolve(e),item.id,e.props.bodyColumns-2,e.props.scroll.bodyRows-3)
+    const raw = item.kind !== 'text' ? undefined : originals.get(item.label)
+    const move = (delta:number) => { if (current() && b.preview === item) return open($,items[(index+delta+items.length)%items.length]!) }
+    const picture = item.kind === 'image' && await inspectImage($,$.ui.resolve(e),item.id,e.props.bodyColumns-2,e.props.scroll.bodyRows-3)
     if (b !== editor) return <Text dimColor>Reopen Prompt Studio to refresh.</Text>
+    if (!current()) return changed()
     return <Box flexDirection="column">
       <Box columnGap={1} flexWrap="wrap">
         <Text color="claude" bold>{title.padEnd(titleWidth)}</Text>
         {multiple && <Button key="prev-text" plain onPress={() => move(-1)}>‹</Button>}
         {multiple && <Text dimColor>{`${index+1}/${items.length}`}</Text>}
         {multiple && <Button key="next-text" plain onPress={() => move(1)}>›</Button>}
-        {!stale && item.kind === 'image' && canOpen?.has(item.id) && <Button key="open-image" plain onPress={() => viewImage(item.id)}>Open</Button>}
-        {raw && <Button key="copy-text" plain onPress={() => copy($,raw)}>Copy</Button>}
+        {item.kind === 'image' && canOpen?.has(item.id) && <Button key="open-image" plain onPress={() => viewImage(item.id)}>Open</Button>}
+        {raw && <Button key="copy-text" plain onPress={() => { if (current() && b.preview === item) return copy($,raw) }}>Copy</Button>}
         <Button key="list" plain onPress={() => open($)}>All</Button>
         <Button key="cancel" plain onPress={close}>Close</Button>
       </Box>
-      {stale ? <Text color="warning">Draft changed · click the attachment again</Text> : picture || (item.kind !== 'text' ? <Text dimColor>Only a reference is available. No file contents exposed.</Text> : raw ? <Text>{raw}</Text> : <Box flexDirection="column">
+      {picture || (item.kind !== 'text' ? <Text dimColor>Only a reference is available. No file contents exposed.</Text> : raw ? <Text>{raw}</Text> : <Box flexDirection="column">
         <Text>Claude Code kept this paste folded.</Text>
         <Text color="suggestion">Close → Ctrl+G to view or edit the full draft</Text>
       </Box>)}
@@ -226,10 +245,11 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
   const original = expanded(b.base.text)
   const editable = plain(b.base.text)
   const focused = e.props.isFocused
-  const list = b.version === revision ? items : blocks(b.base.text).filter(visible)
+  const list = current() ? items : []
   const imageId = b.image ?? list.find(item => item.kind === 'image')?.id
   const preview = imageId !== undefined && await inspectImage($,$.ui.resolve(e),imageId,e.props.bodyColumns-2,e.props.scroll.bodyRows-9)
   if (b !== editor) return <Text dimColor>Reopen Prompt Studio to refresh.</Text>
+  if (!current() && !editable) return changed()
   const replace = () => {
     if (!b.find || b.copying) return
     const parts = b.value.split(b.find)
@@ -241,7 +261,15 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
     <Text bold color="claude">{editable ? 'Edit draft' : 'Attachments'} · Prompt Studio</Text>
     {editable ? <Box flexDirection="column">
       <Text dimColor>{!focused ? 'Click the field first · Esc closes' : compact ? 'Enter: copy · Esc: close' : 'Enter copies · Ctrl+J newline · Esc closes · draft unchanged'}</Text>
-      <Input key="draft" autoFocus rows={Math.max(2,Math.min(28,e.props.scroll.bodyRows-10))} value={b.value} submitLabel="Copy edits" onInput={v => { b.value = v }} onSubmit={v => copyEdits($,b,v)} />
+      {!current() && <Box columnGap={1} flexWrap="wrap">
+        <Text color="warning">{needsCopy(b) ? 'Draft changed · copy edits before refreshing' : 'Draft changed · editing a local copy'}</Text>
+        {!needsCopy(b) && !b.copying && refresh()}
+      </Box>}
+      <Input key="draft" autoFocus rows={Math.max(2,Math.min(28,e.props.scroll.bodyRows-10))} value={b.value} submitLabel="Copy edits" onInput={v => {
+        const dirty = needsCopy(b)
+        b.value = v
+        if (b.error || (!current() && dirty !== needsCopy(b))) { b.error = ''; draw($) }
+      }} onSubmit={v => copyEdits($,b,v)} />
       <Input key="find" label="Find " value={b.find} submitLabel="Next" onInput={v => { b.find = v }} onSubmit={v => { b.find = v; void $.ui.focus({requestId:ID,key:'replace'}) }} />
       <Input key="replace" label="With " value={b.replacement} submitLabel="Replace all" onInput={v => { b.replacement = v }} onSubmit={v => { b.replacement = v; replace() }} />
       <Box columnGap={1}><Button key="copy" plain onPress={() => copyEdits($,b,b.value)}>Copy edits</Button><Button key="replaceAll" plain onPress={replace}>Replace all</Button></Box>
@@ -262,7 +290,7 @@ async function pane ($: Engine, e: Surface<'Pane'>) {
       {list.length > 100 && <Text dimColor>Showing 100 of {list.length}</Text>}
     </Box>}
     <Box columnGap={1}>
-      {!editable && original !== undefined && <Button key="copy" plain onPress={() => copy($,original)}>Copy</Button>}
+      {!editable && original !== undefined && <Button key="copy" plain onPress={() => { if (current()) return copy($,original) }}>Copy</Button>}
       <Button key="cancel" plain onPress={close}>Close</Button>
     </Box>
     {b.error && <Text color="warning">{b.error}</Text>}
@@ -278,7 +306,7 @@ export function band ($: Engine, e: Surface<'AbovePrompt'>, below: RenderElement
   const offset = page >= items.length ? 0 : page
   const visibleItems = items.slice(offset,offset+count)
   const more = items.length > count
-  const gallery = !!editor?.preview || items.some(i => i.kind !== 'image')
+  const gallery = !hasDesktop() || !!editor?.preview || items.some(i => i.kind !== 'image')
   const hint = !gallery && !more && width >= 70 && items.length === 1 && items[0]?.kind === 'image'
   const short = width < 42
   const peekRows = Math.min(4,e.props.maxRows - 1)
@@ -294,10 +322,14 @@ export function band ($: Engine, e: Surface<'AbovePrompt'>, below: RenderElement
           <Button key={`paste:${b.start}`} plain onPress={async () => { await setHover($); await open($,b) }}><Text color="claude" inverse={current === b} bold={current === b}>{`[${titleOf(b)}]`}</Text></Button>
         </Box>
         : <Client key={items.find(i => i.kind === 'image' && i.id === b.id) === b ? `chip:${b.id}` : `chip:${b.id}:${b.start}`} module="./chip.tsx" props={{label:`[Image #${b.id}]`}} />)}
-      {!selected && more && <Button key="more" plain onPress={() => { page = page+count >= items.length ? 0 : page+count; draw($) }}>{page ? '›' : `+${items.length-count}`}</Button>}
+      {!selected && more && <Button key="more" plain onPress={() => {
+        page = page+count >= items.length ? 0 : page+count
+        draw($)
+        return setHover($)
+      }}>{page ? '›' : `+${items.length-count}`}</Button>}
       {hint && !selected && <Text dimColor>hover to preview · click to open</Text>}
       {width >= 36 && !selected && <Button key="all" plain onPress={() => select($)}>All</Button>}
-      {active && plain(active.text) && <Button key="copy-all" plain onPress={() => copy($,active.text)}>Copy</Button>}
+      {active && plain(active.text) && <Button key="copy-all" plain onPress={() => selected === active ? copy($,active.text) : undefined}>Copy</Button>}
       <Button key="edit" plain onPress={() => open($)}>{items.length ? 'View' : 'Edit'}</Button>
     </Box>
   </Box>
@@ -324,11 +356,22 @@ export function studio (on: Parameters<Register>[0], config: Parameters<Register
     else if (item && item === hover && over === false) await setHover($)
     return next(e)
   })
+  // 纯图标签保留桌面单击；浮窗和对话卡片均不可用时，BesidePrompt 仍能显示小图。
+  if (images) on('ui.message',{component:'AbovePrompt',element:/^chip:/},async ($,e,next) => {
+    const [,id,start] = e.element.split(':')
+    const item = items.find(b => b.kind === 'image' && b.id === Number(id) && (!start || b.start === Number(start)))
+    const result = await next(e)
+    if (!item || !items.includes(item) || selected) return result
+    const data = e.data as {isOver?:boolean;isClicked?:boolean} | null
+    const target = data?.isOver && !data.isClicked ? item : hover === item ? undefined : hover
+    if (hover !== target) { hover = target; draw($) }
+    return result
+  })
   on('ui.focus', {plugin:'*'},async ($,e,next) => { if (selected && e.element !== 'copy-all') await cancel($); return next(e) })
   on('ui.key',{component:'Prompt',key:['ctrl+x s','ctrl+x e','ctrl+x i','f6']},async ($,e,next) => {
     if (options.shortcuts === false || e.action || e.shift || e.meta) return next(e)
-    if (editor && await showing($)) { $.ui.toast('Esc closes the editor'); return {} }
     if (e.key === 'ctrl+x s' || e.key === 'f6') await select($)
+    else if (editor && await showing($)) $.ui.toast('Esc closes the editor')
     else await open($)
     return {}
   })
@@ -356,7 +399,7 @@ export function studio (on: Parameters<Register>[0], config: Parameters<Register
     if (activeEditor && await showing($) && editor === activeEditor) {
       await $.ui.close({id:ID}); return {}
     }
-    if (!selected) return next(e)
+    if (!selected) { ++paintId; return next(e) }
     await cancel($); return {}
   })
   on('prompt.change', ($,e,next) => {

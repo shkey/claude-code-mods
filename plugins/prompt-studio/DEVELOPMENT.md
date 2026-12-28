@@ -1,6 +1,6 @@
 # Prompt Studio 开发与验收
 
-适用对象：维护者、贡献者及协作 AI Agent。本文以 `0.3.1` 候选实现和 Claude Code `2.1.358` 为基线；可安装版本以市场与安装记录为准。使用方法见[中文指南](README.zh-CN.md)和[英文指南](README.md)，通用发布规则见[仓库 AGENTS.md](../../AGENTS.md)。
+适用对象：维护者、贡献者及协作 AI Agent。本文以 `0.3.2` 和 Claude Code `2.1.358` 为基线；可安装版本以市场与安装记录为准。使用方法见[中文指南](README.zh-CN.md)和[英文指南](README.md)，通用发布规则见[仓库 AGENTS.md](../../AGENTS.md)。
 
 ## 开发入口
 
@@ -12,7 +12,7 @@ settings='{"tui":"fullscreen","enabledPlugins":{"prompt-studio@claude-code-mods"
 claude --plugin-dir ./plugins/prompt-studio --settings "$settings"
 ```
 
-用上一步由本机引擎生成的 `.claude-plugin/types/` 核对 API。不要手改或提交生成文件。首次出现仓库信任提示时，由操作者自行决定；自动化测试不能代点。
+用上一步由本机引擎生成的 `.claude-plugin/types/` 核对 API。不要手改或提交生成文件。若独立终端报告缺少 `pexpect`，先用 `python3 -I -c "import sys, pexpect; print(sys.executable, pexpect.__version__)"` 核对解释器，再使用已装依赖的 Python 绝对路径。首次出现仓库信任提示时，由操作者自行决定；自动化测试不能代点。
 
 ## 修改前先找对应实现
 
@@ -41,10 +41,12 @@ python3 -I scripts/check-studio-tty.py
 python3 -I scripts/check-studio-preview.py
 python3 -I scripts/check-studio-preview.py --buffer
 python3 -I scripts/check-studio-preview.py --switch-image
+python3 -I scripts/check-studio-preview.py --history
+python3 -I scripts/check-studio-preview.py --long-path
 git diff --check HEAD
 ```
 
-默认 PTY 回归覆盖宽窄窗的图文悬停、混合导航及读回；可用 `--hover`、`--mixed` 或 `--triple` 单跑。`--buffer` 另测编辑缓冲、失焦回车及原生撤销。`--switch-image` 用真实 `/clear` 和两张不同颜色的图片验证新会话像素；引擎测试另覆盖同号复用、晚到解码与拒绝打开。停用入口回归与宿主外部编辑器回归分开：前者检查不会修改文件或接管终端，后者用只读合成编辑命令验证宿主交付的整稿字节，均不等于实测用户配置的编辑器。
+默认 PTY 回归覆盖宽窄窗的图文悬停、混合导航及读回；可用 `--hover`、`--mixed`、`--photo` 或 `--triple` 单跑。`--buffer` 另测编辑缓冲、失焦回车及原生撤销。`--switch-image` 用真实 `/clear` 和两张不同颜色的图片核对色块前景、背景及会话目录，分别记录两次编号。`--long-path` 覆盖宿主缩短的项目目录。引擎测试另覆盖同号复用、晚到解码、跨项目切换、失效的 F6 请求、过期面板操作与拒绝打开。`--history` 分别用 CLI 启动参数 `--resume` 和会话内命令 `/resume` 打开临时合成存档，检查历史首行及图片列表的悬停像素。夹具须保留终端输入来源标记，缺失时宿主会标为 `unclassified`，插件不应加载图片。测试预置了当前会话的图片文件，不验证过期图片的恢复。停用入口回归与宿主外部编辑器回归分开：前者检查不会修改文件或接管终端，后者用只读合成编辑命令验证宿主交付的整稿字节，均不等于实测用户配置的编辑器。
 
 **人工终端补测**：用两段合成文本夹一张 PNG，分别测宽窗停靠和窄窗内联。验收图文悬停及移出、混合导航、图片实际像素；无正文时应显示折叠提示，不能声称已有速览。关面板后按 Ctrl+G 确认可用个人编辑器；保存、取消、焦点以及输入法行为按实际编辑器分别记录。
 

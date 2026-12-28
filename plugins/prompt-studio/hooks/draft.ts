@@ -12,7 +12,10 @@ export function blocks (text: string): Block[] {
   for (const match of text.matchAll(/\[(Image|Pasted text|PDF|File|Document) #(\d+)(?: \+\d+ lines?)?\]/g)) {
     const start = match.index!
     const kind = match[1] === 'Image' ? 'image' : match[1] === 'Pasted text' ? 'text' : match[1] as 'PDF' | 'File' | 'Document'
-    found.push({ kind, id: Number(match[2]), label: match[0], start, end: start + match[0].length })
+    const id = Number(match[2])
+    // 非标准编号不能经数字转换后指向另一附件；图片没有行数后缀。
+    if (!Number.isSafeInteger(id) || String(id) !== match[2] || (kind === 'image' && match[0] !== `[Image #${id}]`)) continue
+    found.push({ kind, id, label: match[0], start, end: start + match[0].length })
   }
   return found
 }

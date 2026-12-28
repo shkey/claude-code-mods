@@ -2,15 +2,27 @@
 
 [简体中文](README.zh-CN.md) · [Image rendering](IMAGES.md) · [Preview build migration](native/README.md) · [Development and verification](DEVELOPMENT.md)
 
-Select drafts, edit multiline text, and preview attachments locally without a model call or a vendor-specific terminal. The 0.3.1 candidate was tested against Claude Code 2.1.358; check your marketplace for the available version. Use fullscreen for the attachment ribbon, hover and mouse controls.
+Select drafts, edit multiline text, and preview attachments locally without a model call or a vendor-specific terminal. Version 0.3.2 was tested with Claude Code 2.1.358. Use fullscreen for the attachment ribbon, hover and mouse controls.
 
 ```text
 /plugin install prompt-studio --marketplace shkey/claude-code-mods
 ```
 
+## Updating Prompt Studio 0.3.0 or 0.3.1
+
+Version 0.3.2 prevents a pending selection from carrying over to another session, isolates previews when you switch projects, locates images in long project paths and dismisses previews when you page through attachments. If the underlying draft changes, the pane flags your local copy. Copy any edits you want to keep, then choose **Refresh** to load the current draft.
+
+Update at the original scope. For a project installation, run these commands inside the project with `project` instead of `user`. Check for version `0.3.2`, then start a fresh session without `--plugin-dir`.
+
+```sh
+claude plugin marketplace update claude-code-mods
+claude plugin update prompt-studio@claude-code-mods --scope user
+claude plugin list --json
+```
+
 ## Upgrading from Image Preview
 
-This marketplace replaces `image-preview` 0.2.6 with `prompt-studio` 0.3.1. Keep `image-preview@better-claude` separate: don't enable two preview implementations. The marketplace rename can move settings without installing the new runtime. Check the old scope, enabled state and `window` preference first. Refresh the market, inspect the list, and **only for an enabled old installation missing the new runtime**, install the new ID at the same scope (example: user). Installation enables it. If the old plugin was disabled, skip installation until you want it enabled.
+This marketplace replaces `image-preview` 0.2.6 with `prompt-studio` 0.3.2. Keep `image-preview@better-claude` separate: don't enable two preview implementations. The marketplace rename can move settings without installing the new runtime. Check the old scope, enabled state and `window` preference first. Refresh the market, inspect the list, and **only for an enabled old installation missing the new runtime**, install the new ID at the same scope (example: user). Installation enables it. If the old plugin was disabled, skip installation until you want it enabled.
 
 ```sh
 claude plugin marketplace update claude-code-mods
@@ -44,9 +56,9 @@ Click the editing field before typing. Use Ctrl+J for a new line and Find / With
 
 ### Hover for a quick look, click for details
 
-Hover an image to peek; move away to dismiss. Mixed drafts can show a terminal thumbnail where the usual transcript card or window is unavailable. If the host passes the original text in the same edit transaction, hover a text chip for up to three lines, or click it to read and copy that block. If Claude Code exposes only a label, the chip shows a hint, not the paste. Close the pane and press **Ctrl+G** to view or edit the full draft in your configured external editor.
+Hover an image to peek; move away to dismiss. Drafts can show a terminal thumbnail where the usual transcript card or window is unavailable. If the host passes the original text in the same edit transaction, hover a text chip for up to three lines, or click it to read and copy that block. If Claude Code exposes only a label, the chip shows a hint, not the paste. Close the pane and press **Ctrl+G** to view or edit the full draft in your configured external editor.
 
-The **‹ / ›** controls cycle through attachments in draft order. **All** returns to the list, **Esc** closes it, and **View** opens the list directly. In mixed drafts, click an image to preview it here, then **Open** to view a verified PNG copy in the desktop viewer. Image-only drafts retain hover and click-to-open. Numbered PDF, File and Document labels are references only, not file contents.
+The **‹ / ›** controls cycle through attachments in draft order. **All** returns to the list, **Esc** closes it, and **View** opens the list directly. In mixed drafts, click an image to preview it here, then **Open** to view a verified PNG copy in the desktop viewer. In image-only drafts, click to open the desktop viewer. Over SSH or without a supported desktop viewer, the same click opens the Studio pane. If a native paste changes the attachment list, use **Refresh** to see the current draft. Copy any local edits before switching to a new attachment. Numbered PDF, File and Document labels are references only, not file contents.
 
 Desktop actions are available only for successfully decoded images from the current session, not over SSH. The viewer receives a resized preview, not the original attachment.
 
@@ -66,7 +78,7 @@ A native paste can bypass the edit hook entirely. For large or image pastes **de
 
 - **Clicking a text chip shows a folded-paste hint:** Claude Code did not give the mod the original. Close the pane and press Ctrl+G. Pasting again does not guarantee that the mod will receive the text.
 - **Ctrl+G reports that the editor is disabled:** restore your previous `VISUAL` / `EDITOR` and restart Claude Code. The prerelease editor integration is no longer supported.
-- **Image hover works but no desktop popup appears:** the `window` setting is for images only. SSH does not open a viewer on the remote machine. In a mixed draft, try clicking the image chip and checking the pane.
+- **Image hover works but no desktop popup appears:** the `window` setting is for images only. SSH does not open a viewer on the remote machine. Click the image chip or use **View** for the terminal preview.
 
 ## References and development
 

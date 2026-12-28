@@ -95,7 +95,7 @@ Use `/compass on` for automatic generation, `/compass stats` to check usage, and
 
 ### prompt-studio
 
-Use **F6** or **Ctrl+X then S** to select the draft. **Ctrl+X then E** opens a multiline editing buffer (copy edits, no automatic draft replacement) or attachment browser. In fullscreen, hover a text or image chip for a quick preview, or click a chip in a mixed draft for the full view. **‹ / ›** cycles through text and images in draft order. In image-only drafts, clicking a chip opens the system viewer.
+Use **F6** or **Ctrl+X then S** to select the draft. **Ctrl+X then E** opens a multiline editing buffer (copy edits, no automatic draft replacement) or attachment browser. In fullscreen, hover a text or image chip for a quick preview, or click a chip in a mixed draft for the full view. **‹ / ›** cycles through text and images in draft order. In image-only drafts, a click opens a verified preview in a desktop viewer, or the Studio pane over SSH or without a supported viewer.
 
 Install and start Claude Code normally. If a text chip has no original available, close the pane and press **Ctrl+G** to view or edit the full draft in your configured editor. Hovering or clicking a preview never exports the draft or calls a model.
 

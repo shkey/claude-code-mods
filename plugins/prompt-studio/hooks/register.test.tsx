@@ -53,7 +53,8 @@ function world (
   const folder = `${temp}/-project-app/s-1`
   const other = `${temp}/-project-app/s-2`
   const box = { text: draft }
-  const session = { id: 's-1' }
+  const session = { id: 's-1', project:'/project/app' }
+  const cache = { failPng:false, modified:false, missingDir:false }
   const clock = mock.clock(on, { now: 0 })
   mock.env(on, { TERM_PROGRAM: 'WarpTerminal', ...env })
   const runs: string[][] = []
@@ -62,11 +63,12 @@ function world (
   const written = new Set<string>()
   // What `wslpath -w` prints for a path of the WSL distro.
   const windowsPath = (path: string) => `\\\\wsl.localhost\\Ubuntu${path.replaceAll('/', '\\')}`
+  on('ui.log', () => ({value:undefined}))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: session.id }))
-  on('session.root', () => ({ value: '/project/app' }))
-  on('session.cwd', () => ({ value: '/project/app' }))
+  on('session.root', () => ({ value: session.project }))
+  on('session.cwd', () => ({ value: session.project }))
   on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
   on('process.run', async ($, e) => {
     runs.push([...e.argv])
@@ -77,7 +79,8 @@ function world (
       if (out?.includes('/prompt-studio/') && /\.(?:bmp|png)$/.test(out)) written.add(posix(out))
     }
     const stdout = e.argv[0] === 'id' ? '501\n' : e.argv[0] === 'uname' ? `${system}\n` : e.argv[0] === 'wslpath' ? `${windowsPath(e.argv[2]!)}\n` : ''
-    return { value: { exitCode: missing.includes(e.argv[0]!) ? 127 : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const failed = cache.failPng && e.argv[0] === 'sips' && e.argv.includes('png')
+    return { value: { exitCode: missing.includes(e.argv[0]!) ? 127 : failed ? 1 : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.exists', ($, e) => ({ value: posix(e.path) === `${folder}/images` || (!!alternate && posix(e.path) === `${other}/images`) || written.has(posix(e.path)) }))
   on('fs.list', ($, e) => {
@@ -89,12 +92,17 @@ function world (
     const path = posix(e.path)
     const name = path.split('/').pop()!
     const originals = path.startsWith(`${other}/images/`) ? alternate : files
-    const size = (path.includes('/images/') ? originals?.[name] : undefined) ?? (written.has(path) ? 69 : 0)
+    const size = (path.includes('/images/') ? originals?.[name] : undefined) ?? (written.has(path) ? (name.endsWith('.bmp') ? 70 : 69) : 0)
+    if (cache.missingDir && name === 'prompt-studio') return {value:{kind:'other' as const,size:0,mtimeMs:0,isLink:false,realPath:path}}
     const dir = [temp,`${temp}/-project-app`,folder,`${folder}/images`,`${folder}/prompt-studio`,...(alternate ? [other,`${other}/images`,`${other}/prompt-studio`] : [])].includes(path)
     return {value:{kind:dir ? 'dir' : size ? 'file' : 'other',size,mtimeMs:0,isLink:linked.includes(name),realPath:path}}
   })
-  on('fs.read', ($, e) => ({ value: { base64: posix(e.path).endsWith('.png') ? PNG : posix(e.path).endsWith('.jpg')
-    ? Uint8Array.of(255,216,255).toBase64() : bmp([[RED, RED], [BLUE, BLUE]]).toBase64() } }))
+  on('fs.read', ($, e) => {
+    const path = posix(e.path)
+    const png = cache.modified && path.includes('/prompt-studio/') ? PNG.replace('pLvA','pLvB') : PNG
+    const pixels = path.startsWith(`${other}/`) ? [[BLUE,BLUE],[RED,RED]] : [[RED,RED],[BLUE,BLUE]]
+    return {value:{base64:path.endsWith('.png') ? png : path.endsWith('.jpg') ? Uint8Array.of(255,216,255).toBase64() : bmp(pixels).toBase64()}}
+  })
   on('prompt.submit', ($, e) => ({ text: e.text }))
   // A window's program: it says `shown` (or an error), then `.` every tenth of a second till it is ended.
   const windows: { argv: string[]; env: Record<string, string>; isEnded: boolean }[] = []
@@ -127,7 +135,7 @@ function world (
     const denied = deny(e.source)
     return { value: denied === undefined ? {} : { deny: denied } }
   })
-  return { clock, runs, runEnvs, box, session, windows, blits }
+  return { clock, runs, runEnvs, box, session, windows, blits, cache }
 }
 
 type Drawn = RenderElement & { children?: Drawn[]; props?: { key?: string } }
@@ -305,12 +313,24 @@ test('under a sent prompt, each image the engine lists gets a chip over its row,
   await startSession($)
   const message = await sent($, 'compare [Image #2] with [Image #1]', { first: 0, last: 2, of: 3 })
   await w.clock.settle()
+  expect(w.runs.some(argv => argv.some(arg => arg.includes('/images/')))).toBe(false)
+  await w.clock.advance(500)
 
   expect(await message.find({ key: 'engine' })).toBeDefined()
   expect(keyed(await message.drawn(), 'listed-1')).toMatchObject({ props: { position: 'absolute', bottom: -1, left: 5 } })
   expect(keyed(await message.drawn(), 'listed-2')).toMatchObject({ props: { position: 'absolute', bottom: -2, left: 5 } })
   expect(await message.find({ key: 'sent:2' })).toMatchObject({ type: 'Client', props: { width: 10, height: 1 } })
   expect(await message.find({ type: 'Text', in: 'sent:2' })).toBeUndefined()
+})
+
+test('恢复来源不明的历史消息时，不根据同号标签加载图片', cells, async ($,on) => {
+  const w = world(on)
+  await startSession($)
+  const message = await $.ui.mount({plugin:'prompt-studio',surface:'terminal',component:'UserMessage',requestId:'unstamped',
+    props:{text:'[Image #1]',origin:{kind:'unclassified'},isExpanded:false,onScreen:{first:0,last:2,of:3}},viewport:SCREEN})
+  await w.clock.advance(1500)
+  expect(w.runs.some(argv => argv.some(arg => arg.includes('/images/')))).toBe(false)
+  expect(await message.find({key:'token:1'})).toBeUndefined()
 })
 
 test('a sent prompt whose image was never stored is drawn as the engine draws it', cells, async ($, on) => {
@@ -389,7 +409,7 @@ test('a sent prompt\'s chip opens its card just above the prompt, never over its
   await reply($, 'a-0', { first: 0, last: 14, of: 15 })
   const message = await sent($, 'look at [Image #1]', { first: 0, last: 2, of: 3 })
   const after = await reply($, 'a-1', { first: 0, last: 3, of: 4 })
-  await w.clock.settle()
+  await w.clock.advance(500)
 
   await point(message, 'sent:1')
   expect(keyed(await message.drawn(), 'float-1')).toMatchObject({ props: { position: 'absolute', bottom: 2 } })
@@ -405,7 +425,7 @@ test('a sent prompt at the top of the screen opens its card under its list, on t
   await reply($, 'a-0', null)
   const message = await sent($, 'look at [Image #1]', { first: 0, last: 2, of: 3 })
   const after = await reply($, 'a-1', { first: 0, last: 19, of: 20 })
-  await w.clock.settle()
+  await w.clock.advance(500)
 
   await point(message, 'sent:1')
   expect(await message.find({ key: 'float-1' })).toBeUndefined()
@@ -417,7 +437,7 @@ test('the card a sent prompt opened closes once the transcript moves: its chip m
   await running($, w.clock)
   await reply($, 'a-0', { first: 0, last: 14, of: 15 })
   const message = await sent($, 'look at [Image #1]', { first: 0, last: 2, of: 3 })
-  await w.clock.settle()
+  await w.clock.advance(500)
   await point(message, 'sent:1')
   expect(await message.find({ key: 'float-1' })).toBeDefined()
 
@@ -438,6 +458,10 @@ test('a short transcript does not grow the band when window previews are disable
   expect(await ui.find({ key: 'image-1' })).toBeUndefined()
   expect(await ui.find({ key: 'chip:1' })).toBeDefined()
   expect(w.windows).toHaveLength(0)
+  const card = await $.ui.mount({plugin:'prompt-studio',component:'BesidePrompt',surface:'terminal',props:{maxColumns:12,floatRows:12,floatColumns:80,isWorking:false,view:{}}})
+  expect(await card.find({key:'peek-card'})).toBeDefined()
+  await point(ui,'chip:1','leave')
+  expect(await card.find({key:'peek-card'})).toBeUndefined()
 })
 
 test('an empty transcript on a graphics terminal uses a window without growing the band', async ($, on) => {
@@ -483,16 +507,16 @@ test('told the terminal draws pictures, the card sends it the picture as PNG byt
 const NO_FILES = 'the Image draws its alt here: this terminal cannot read files on this machine (probe: no answer); a { file } or { shm } source shows nothing, bytes still draw'
 const NO_PICTURES = 'the Image draws its alt here: the terminal draws neither kitty placeholder images (env: terminal=ghostty) nor iTerm2 inline images (env: terminal=ghostty)'
 
-test('in Ghostty the card has the terminal read the picture\'s file, and asks it once whether it drew it', cells, async ($, on) => {
+test('Ghostty 直接接收已验证的内存 PNG，只探测一次', cells, async ($, on) => {
   const w = world(on, { draft: '[Image #1]', env: { TERM_PROGRAM: 'ghostty' } })
   await startSession($)
   await w.clock.settle()
   const host = await reply($, 'a-host', { first: 0, last: 19, of: 20 })
   const ui = await band($)
   await point(ui, 'chip:1')
-  expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { file: cacheMatch(1), format: 'png' } } })
+  expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { png: PNG } } })
   await w.clock.advance(100)
-  expect(w.blits).toEqual([{ file: cacheMatch(1), format: 'png' }])
+  expect(w.blits).toEqual([{ png: PNG }])
 
   await point(ui, 'chip:1', 'leave')
   await point(ui, 'chip:1')
@@ -506,12 +530,12 @@ test('a terminal that cannot read the picture\'s file (Ghostty in a Flatpak) is 
   await w.clock.settle()
   const host = await reply($, 'a-host', { first: 0, last: 19, of: 20 })
   const ui = await band($)
-  await point(ui, 'chip:1')
+  await ui.post({isOver:true},{in:'peek:0:1'})
   await w.clock.advance(100)
   expect(w.runs).toContainEqual(['magick', cacheMatch(1,'bmp'), '-resize', '1024x1024>', cacheMatch(1)])
   expect(await host.find({ key: 'image-1' })).toMatchObject({ type: 'Image', props: { source: { png: PNG } } })
   await w.clock.advance(100)
-  expect(w.blits).toEqual([{ file: cacheMatch(1), format: 'png' }, { png: PNG }])
+  expect(w.blits).toEqual([{ png: PNG }])
 })
 
 test('a terminal that draws no picture it is sent has the card open in a window of its own', async ($, on) => {
@@ -522,7 +546,7 @@ test('a terminal that draws no picture it is sent has the card open in a window 
   const ui = await band($)
   await point(ui, 'chip:1')
   await w.clock.advance(300)
-  expect(w.blits.map(source => Object.keys(source)[0])).toEqual(['file', 'png'])
+  expect(w.blits.map(source => Object.keys(source)[0])).toEqual(['png'])
   expect(w.windows).toHaveLength(1)
   expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1))
   expect(await host.find({ key: 'image-1' })).toBeUndefined()
@@ -545,7 +569,7 @@ test('moving from one listed image to the next opens the next card, the leave an
   await running($, w.clock)
   await reply($, 'a-0', { first: 0, last: 14, of: 15 })
   const message = await sent($, 'look at [Image #1] and [Image #2]', { first: 0, last: 2, of: 3 })
-  await w.clock.settle()
+  await w.clock.advance(500)
 
   await point(message, 'sent:1')
   await point(message, 'sent:1', 'leave')
@@ -560,7 +584,9 @@ test('moving from one listed image to the next opens the next card, the leave an
 test('rows a resumed session draws all at once, its prompts apart, are put back in the transcript\'s order', cells, async ($, on) => {
   const w = world(on, { files: { '1.png': 2048 } })
   await startSession($)
-  // As the engine draws a resumed session: its prompts first, then the rest.
+  await w.clock.advance(1000)
+  await startSession($)
+  // 二次绑定也须按宿主恢复顺序重建：先绘制提问，再绘制其余行。
   const first = await sent($, 'hello', { first: 0, last: 1, of: 2 }, 'm-1')
   const message = await sent($, 'look at [Image #1]', { first: 0, last: 2, of: 3 }, 'm-2')
   await reply($, 'a-1', { first: 0, last: 9, of: 10 })
@@ -575,8 +601,8 @@ test('rows a resumed session draws all at once, its prompts apart, are put back 
   expect(await after.find({ key: 'float-1' })).toBeUndefined()
 })
 
-test('恢复另一会话后，同号图片不会显示上一会话的像素', cells, async ($, on) => {
-  const w = world(on, { draft: '[Image #1]' })
+test('恢复另一会话后，同号图片先失效，再绘制新会话的像素', cells, async ($, on) => {
+  const w = world(on, { draft: '[Image #1]',alternate:{'1.png':84} })
   on('session.end', (_,e) => ({sessionId:e.sessionId}))
   on('ui.open', () => ({value:{isPlaced:true}}))
   await running($,w.clock)
@@ -588,6 +614,9 @@ test('恢复另一会话后，同号图片不会显示上一会话的像素', ce
   const pane = await $.ui.mount({plugin:'prompt-studio',surface:'terminal',component:'Pane',requestId:'prompt-studio',
     props:{title:'Prompt Studio',isFocused:true,placement:'full',bodyColumns:78,scroll:{offset:0,bodyRows:24},view:{}}})
   expect(await pane.find({key:'image-1'})).toBeUndefined()
+  await w.clock.advance(1000)
+  expect(await pane.find({key:'image-1'})).toMatchObject({type:'Raster',props:{cells:toCells(parseBmp(bmp([[BLUE,BLUE],[RED,RED]])),2,1)}})
+  expect(await pane.find({type:'Text',text:/Image #1.*84 B/})).toBeDefined()
 })
 
 test('清屏后轮询加载新会话同号图片，旧转换晚到也不能替换它', cells, async ($, on) => {
@@ -605,6 +634,7 @@ test('清屏后轮询加载新会话同号图片，旧转换晚到也不能替�
   const pane = await $.ui.mount({plugin:'prompt-studio',surface:'terminal',component:'Pane',requestId:'prompt-studio',
     props:{title:'Prompt Studio',isFocused:true,placement:'full',bodyColumns:78,scroll:{offset:0,bodyRows:24},view:{}}})
   expect(await pane.find({type:'Text',text:/Image #1.*84 B/})).toBeDefined()
+  expect(await pane.find({key:'image-1'})).toMatchObject({type:'Raster',props:{cells:toCells(parseBmp(bmp([[BLUE,BLUE],[RED,RED]])),2,1)}})
   expect(await pane.find({type:'Text',text:/300 KB/})).toBeUndefined()
   await pane.press({key:'open-0'})
   expect(w.runs).toContainEqual(['open','-a','Preview',cacheMatch(1,'png',FOLDER.replace(/s-1$/,'s-2'))])
@@ -643,7 +673,7 @@ test('a sent prompt\'s [Image #N] on its first line takes the pointer and the cl
   await running($, w.clock)
   await reply($, 'a-0', { first: 0, last: 14, of: 15 })
   const message = await sent($, 'look at [Image #1] and [Image #2] [Image #1]\nthen [Image #9]', { first: 0, last: 2, of: 3 })
-  await w.clock.settle()
+  await w.clock.advance(500)
   expect(keyed(await message.drawn(), 'token-1')).toMatchObject({ props: { position: 'absolute', top: 1, left: 10 } })
   expect(keyed(await message.drawn(), 'token-2')).toMatchObject({ props: { top: 1, left: 25 } })
   expect(await message.findAll({ key: 'token:1' })).toHaveLength(1)
@@ -667,7 +697,7 @@ test('an [Image #N] past where the first line could wrap gets no click target', 
   const w = world(on, { files: { '1.png': 2048 } })
   await running($, w.clock)
   const message = await sent($, `${'word '.repeat(30)}[Image #1]`, { first: 0, last: 3, of: 4 })
-  await w.clock.settle()
+  await w.clock.advance(500)
   expect(await message.find({ key: 'token:1' })).toBeUndefined()
   expect(await message.find({ key: 'sent:1' })).toBeDefined()
 })
@@ -719,12 +749,168 @@ test('a system that shows no window leaves the band alone', async ($, on) => {
   expect(w.windows).toHaveLength(1)
 })
 
+const studioPane = ($: Engine) => $.ui.mount({plugin:'prompt-studio',component:'Pane',requestId:'prompt-studio',surface:'terminal',
+  props:{title:'Prompt Studio',isFocused:true,placement:'full',bodyColumns:60,scroll:{offset:0,bodyRows:25},view:{}},viewport:SCREEN})
+
+test('原稿变化时明确标记本地缓冲，未复制前不允许刷新丢弃修改', async ($,on) => {
+  const w = world(on,{draft:'original'})
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  on('ui.panes',() => ({value:[{id:'prompt-studio',title:'Prompt Studio',isPlaced:true,isShown:true,isFocused:true}]}))
+  const copies:string[] = []
+  on('ui.copy',(_,e) => { copies.push(e.text); return {value:{isCopied:true}} })
+  await running($,w.clock)
+  await $.command.run({command:'studio',args:'',origin:{kind:'composer'},presentation:{isFullscreen:true,columns:80}})
+  const ui = await studioPane($)
+  await ui.input({key:'draft',kind:'change',text:'unsaved'})
+  w.box.text = 'current'
+  await w.clock.advance(600)
+  expect(await ui.find({type:'Text',text:/Draft changed/})).toBeDefined()
+  expect(await ui.find({key:'refresh'})).toBeUndefined()
+  await ui.press({key:'copy'})
+  expect(await ui.find({key:'refresh'})).toBeDefined()
+  await ui.input({key:'draft',kind:'change',text:'new edits'})
+  expect(await ui.find({key:'refresh'})).toBeUndefined()
+  expect(await ui.find({type:'Text',text:/Sent to clipboard/})).toBeUndefined()
+  await ui.press({key:'copy'})
+  await ui.press({key:'refresh'})
+  await ui.press({key:'copy'})
+  expect(copies).toEqual(['unsaved','new edits','current'])
+  expect(w.box.text).toBe('current')
+})
+
+test('翻到下一页后，移除的图片标签不再占用浮窗', async ($,on) => {
+  const w = world(on,{draft:'[Image #1][Image #2]',files:{'1.png':42,'2.png':75}})
+  await running($,w.clock)
+  const ui = await band($)
+  await ui.redraw({...BAND,bodyColumns:34})
+  await point(ui,'chip:1')
+  await w.clock.advance(200)
+  expect(w.windows[0]?.isEnded).toBe(false)
+  await ui.press({key:'more'})
+  await w.clock.advance(200)
+  expect(await ui.find({key:'chip:2'})).toBeDefined()
+  expect(w.windows[0]?.isEnded).toBe(true)
+})
+
+test('第一次缺图超时后，移除再粘贴同号图片可以重新加载', cells, async ($,on) => {
+  const files:Record<string,number> = {}
+  const w = world(on,{draft:'[Image #1]',files})
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  await startSession($)
+  await w.clock.advance(5000)
+  w.box.text = ''
+  await w.clock.advance(600)
+  files['1.png'] = 88
+  w.box.text = '[Image #1]'
+  await w.clock.advance(1000)
+  await (await band($)).press({key:'edit'})
+  expect(await (await studioPane($)).find({key:'image-1'})).toMatchObject({type:'Raster'})
+})
+
+test('附件列表遇到原生粘贴时不再提供旧图片操作，可刷新到新草稿', async ($,on) => {
+  const w = world(on,{draft:'[Image #1]',files:{'1.png':42,'2.png':75}})
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  on('ui.panes',() => ({value:[{id:'prompt-studio',title:'Prompt Studio',isPlaced:true,isShown:true,isFocused:false}]}))
+  await running($,w.clock)
+  await (await band($)).press({key:'edit'})
+  const ui = await studioPane($)
+  expect(await ui.find({key:'open-0'})).toBeDefined()
+  w.box.text = '[Image #2]'
+  await w.clock.advance(600)
+  expect(await ui.find({key:'image-1'})).toBeUndefined()
+  expect(await ui.find({key:'open-0'})).toBeUndefined()
+  await ui.press({key:'refresh'})
+  expect(await ui.find({key:'image-2'})).toMatchObject({type:'Raster'})
+  expect(w.box.text).toBe('[Image #2]')
+})
+
+test('复制成功后允许切换到新附件，未复制的修改仍受保护', async ($,on) => {
+  const w = world(on,{draft:'original'})
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  on('ui.panes',() => ({value:[{id:'prompt-studio',title:'Prompt Studio',isPlaced:true,isShown:true,isFocused:false}]}))
+  on('ui.toast',() => ({value:undefined}))
+  on('ui.copy',() => ({value:{isCopied:true}}))
+  await running($,w.clock)
+  await $.command.run({command:'studio',args:'',origin:{kind:'composer'},presentation:{isFullscreen:true,columns:80}})
+  const ui = await studioPane($)
+  await ui.input({key:'draft',kind:'change',text:'modified'})
+  w.box.text = '[Pasted text #2]'
+  await w.clock.advance(600)
+  const ribbon = await band($)
+  await ribbon.press({key:'paste:0'})
+  expect(await ui.find({key:'draft'})).toBeDefined()
+  await ui.press({key:'copy'})
+  await ribbon.press({key:'paste:0'})
+  expect(await ui.find({type:'Text',text:/Text #2/})).toBeDefined()
+  expect(w.box.text).toBe('[Pasted text #2]')
+})
+
+test('项目根目录变化但会话编号不变时，旧图片不可打开，返回原项目可重载', cells, async ($,on) => {
+  const w = world(on,{draft:'[Image #1]'})
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  await running($,w.clock)
+  await (await band($)).press({key:'edit'})
+  const ui = await studioPane($)
+  expect(await ui.find({key:'image-1'})).toBeDefined()
+  w.session.project = '/project/other'
+  await ui.press({key:'open-0'})
+  expect(w.runs.some(argv => argv[0] === 'open')).toBe(false)
+  await w.clock.advance(600)
+  expect(await ui.find({key:'image-1'})).toBeUndefined()
+  w.session.project = '/project/app'
+  await w.clock.advance(600)
+  expect(await ui.find({key:'image-1'})).toBeDefined()
+})
+
+test('缓存目录创建失败时提示错误而不是永久 loading', cells, async ($,on) => {
+  const w = world(on,{draft:'[Image #1]'})
+  w.cache.missingDir = true
+  on('ui.open',() => ({value:{isPlaced:true}}))
+  await running($,w.clock)
+  await (await band($)).press({key:'edit'})
+  expect(await (await studioPane($)).find({type:'Text',text:/no preview/})).toBeDefined()
+})
+
+test('PNG 转换失败时回退像素，残留文件不可打开', async ($,on) => {
+  const w = world(on,{draft:'[Image #1]'})
+  w.cache.failPng = true
+  on('ui.toast',() => ({value:undefined}))
+  await running($,w.clock)
+  const host = await reply($,'failed-host',{first:0,last:19,of:20})
+  const ui = await band($)
+  await point(ui,'chip:1')
+  await w.clock.advance(200)
+  await ui.post({isClicked:true},{in:'chip:1'})
+  await w.clock.settle()
+  expect(w.runs.some(argv => argv[0] === 'open')).toBe(false)
+  expect(w.windows).toHaveLength(0)
+  await point(ui,'chip:1','leave')
+  await point(ui,'chip:1')
+  await w.clock.advance(200)
+  expect(await host.find({key:'image-1'})).toMatchObject({type:'Raster'})
+})
+
+test('缓存 PNG 内容变化时，查看器拒绝打开，终端仍使用已验证的字节', cells, async ($,on) => {
+  const w = world(on,{draft:'[Image #1]',env:{TERM_PROGRAM:'ghostty'},deny:s => 'file' in s ? NO_FILES : undefined})
+  on('ui.toast',() => ({value:undefined}))
+  await running($,w.clock)
+  w.cache.modified = true
+  const host = await reply($,'png-host',{first:0,last:19,of:20})
+  const ui = await band($)
+  await point(ui,'chip:1')
+  await w.clock.advance(300)
+  expect(await host.find({key:'image-1'})).toMatchObject({type:'Image',props:{source:{png:PNG}}})
+  await ui.post({isClicked:true},{in:'chip:1'})
+  await w.clock.settle()
+  expect(w.runs.some(argv => argv[0] === 'open')).toBe(false)
+})
+
 test('over SSH the window would open on the other machine: the band stays unchanged', async ($, on) => {
   const w = world(on, { draft: '[Image #1]', env: { SSH_CONNECTION: '10.0.0.2 51000 10.0.0.1 22' } })
   await startSession($)
   await w.clock.settle()
   const ui = await band($)
-  await point(ui, 'chip:1')
+  await ui.post({isOver:true},{in:'peek:0:1'})
   expect(w.windows).toHaveLength(0)
   expect(await ui.find({ key: 'image-1' })).toBeUndefined()
 })
@@ -735,9 +921,9 @@ test('on Linux with a display and Tk, the window is Tk\'s, showing the picture s
   await w.clock.settle()
   await point(await band($), 'chip:1')
   await w.clock.advance(100)
-  expect(w.runs).toContainEqual(['python3', '-c', 'import tkinter'])
+  expect(w.runs).toContainEqual(['python3', '-I', '-c', 'import tkinter'])
   expect(w.runs).toContainEqual(['magick', cacheMatch(1,'bmp'), '-resize', '1024x1024>', cacheMatch(1)])
-  expect(w.windows[0]!.argv.slice(0, 2)).toEqual(['python3', '-c'])
+  expect(w.windows[0]!.argv.slice(0, 3)).toEqual(['python3', '-I', '-c'])
   expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1))
 })
 
@@ -746,7 +932,7 @@ test('on Linux with no display the band stays unchanged', async ($, on) => {
   await startSession($)
   await w.clock.settle()
   const ui = await band($)
-  await point(ui, 'chip:1')
+  await ui.post({isOver:true},{in:'peek:0:1'})
   expect(w.windows).toHaveLength(0)
   expect(await ui.find({ key: 'image-1' })).toBeUndefined()
 })
@@ -802,7 +988,7 @@ test('under WSL the window is Windows\' PowerShell, its variables crossing over 
   expect(w.windows[0]!.argv.slice(0, 6)).toEqual(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'])
   expect(w.windows[0]!.env.IMAGE_PREVIEW_FILE).toEqual(cacheMatch(1))
   expect(w.windows[0]!.env.WSLENV).toBe('WT_SESSION:IMAGE_PREVIEW_FILE/p:IMAGE_PREVIEW_SIZE:IMAGE_PREVIEW_LIFE')
-  expect(w.runs).not.toContainEqual(['python3', '-c', 'import tkinter'])
+  expect(w.runs).not.toContainEqual(['python3', '-I', '-c', 'import tkinter'])
 })
 
 test('under WSL without ImageMagick, Windows\' PowerShell shrinks the picture for the terminal', cells, async ($, on) => {

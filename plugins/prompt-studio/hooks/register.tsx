@@ -66,8 +66,8 @@ export const register: Register = (on, options) => {
     state.ended = e.sessionId
     reset()
     endImages(e.sessionId)
-    // /clear 之后不一定再收到 session.start；只轮询新 ID。
-    if (e.reason === 'clear') restartPoll($,state,token)
+    // 进程继续运行时只轮询新 ID；若收到 load 或 start，新的绑定会取消此轮询。
+    if (e.reason === 'clear' || e.reason === 'resume') restartPoll($,state,token)
     return next(e)
   })
   on('prompt.submit', async ($, e, next) => {
